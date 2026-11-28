@@ -87,14 +87,14 @@
     "ai-multi-media-kit/tests/test_user_project.py": "1cd1094720af43dc5671888323b3fbb1c5063f2e123e6427873e8c5dd4d51344",
     "ai-multi-media-kit/tests/test_visual_direction.py": "15c90c7ce163cf9986e1c0f99ac2c8a9f11cced71952af1a966c6648f6726ac5",
     "ai-multi-media-kit/tests/test_workspace.py": "39ffb21fc6f70d15994d0420453a8d384a16faaa9b0dbe7119d16b994ba3da70",
-    "architecture/SKILL.md": "0a02a3f34ad29abdd29c74eda1405514aca5458fdd7ef8f48ee79e7ac7ae5e19",
+    "architecture/SKILL.md": "d8f9bf45c10d9133dfd19abf368a43752cc447ac36a6f51e9133f6af7701f87b",
     "architecture/agents/openai.yaml": "bc06557a44a75b142b284401afd3319309527b8143b2941fbed5bde55d336451",
     "architecture/references/architecture-brief.md": "baeb9e0bc3b1644212c6438637116023f25376606c46138470de8cc375e28bad",
     "architecture/references/behavior-cases.md": "45b46290de99ee40a61fbdcd53bd031b35f7cf19e4823f76ff137169ea13b7cb",
-    "architecture/references/dependencies.md": "8b7e801d49cadbc42efba8dc3fe6dca909b1003bea6a4c3b0133a6707ac1d8c4",
+    "architecture/references/dependencies.md": "a21606ead5d325e65a6dfa5721bbe6df42cd479a779b0376332fd03c3ca3a1ee",
     "architecture/references/enterprise-blueprint.md": "9f66f183503048bbdee0179464926511009a30c35d77ab08e8bbe4706f0cba7d",
-    "architecture/references/release.json": "00928d4dabbd98944cf7d35597dab45affb67d9d14847f6581a46a08a65ffdde",
-    "architecture/references/routing.md": "3dce2c8701aadec9761f44c4a3c65d44383575ba3d275517f2429fb4b74f2661",
+    "architecture/references/release.json": "dda75c786001f87750a3ca351d3c2a17f084f759d7f5491729eb147e2ac2c29a",
+    "architecture/references/routing.md": "7a11a6536cbaab5e481e359c36e7560c57d1e9ba7d6de288f5f8f40101f8d772",
     "architecture/references/validation.md": "cba18fd004688683793a24eb4d6853d887ae2f6aa3fe2a3f2e3483951434abe9",
     "backend-development/SKILL.md": "bf9fd9af0d4c795f903a8306bbd93cdeea89a15b24d062b0fabb0053827b3a74",
     "backend-development/agents/openai.yaml": "1c849150d96d9c5849a8351aa8bab83a6e7ddf34975994407b76054ab5eeb065",
@@ -310,6 +310,6 @@
     "writing-style/scripts/profile_store.sh": "8fb6140d88096fea6a77997eb93d7be22e25eb97c748c89d7e62fb5ccac5d086"
   },
   "source": "skills/bryce-skills",
-  "source_commit": "a319f5ce737344d85859fcef7e37c7c459a398b5",
+  "source_commit": "88c9fbb04810c3aa329ffc5bb11b148ca2cd8ae7",
   "version": 1
 }

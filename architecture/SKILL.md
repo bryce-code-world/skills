@@ -29,7 +29,7 @@ description: "把已经确认的系统、产品或平台结构转译成可信、
 
 读取 [routing.md](references/routing.md)，一次任务只选择一个主路径：
 
-- 静态企业蓝图、分层架构和技术栈总览：读取隔离的 `markdown-viewer/architecture` 规则源，只选当前需要的布局、样式和连接器规则。
+- 静态企业蓝图、分层架构和技术栈总览：读取隔离的 `documd-visuals` 规则包，只选当前需要的布局、样式和连接器规则；它仅作为规则源，不注册为第二个可自动发现 Skill。
 - 架构演化、逐层探索或路径聚焦：只有交互明显降低理解成本时使用 `visual-cognitive-learning`。
 - 已确认结构需要品牌化或视觉定向：使用 `frontend-design` 辅助视觉方案，但不允许它改变架构事实。
 
