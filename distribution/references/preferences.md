@@ -1,10 +1,25 @@
 # 本机渠道偏好
 
-从项目根目录运行 `bun <skill>/scripts/dispatch.ts <平台> plan`，只读账号、路线、默认动作和配置状态。它不会打开浏览器、连接服务器或输出密钥与会话目录。
+## 首次使用
+
+由 Skill 从项目根目录运行 `bun <skill>/scripts/dispatch.ts <平台> init`。只为当前平台建立条目，自动保护 `.distribution/` 并保留其他平台。默认动作沿用 `check`。用户只要求查看、排版或判定结果时分别用 `plan`、`prepare`、`result`，无需先初始化。
+
+1. 若 `missing` 为空，直接执行原任务。账号、路径已确认就复用，执行时照常核对实际账号。调用一次的参数不自动变成长期默认值。
+2. 只补原任务需要的缺项。优先从用户本次指令、已确认的项目设置和工具可见信息确定，剩余问题一次询问。仅检查能力不要求先填完账号。首次遇到明确指定的微信浏览器路线时，`init` 和后续动作均带 `--via browser`。已有默认路线不会因此被替换。
+3. 用同一 `init` 命令传入已确认字段。没有新增字段时不改写渠道文件。若与已保存值冲突，停止变更，按原任务核对目标。切换账号的一次性操作不要写入默认配置。完成后接着执行原任务，无需用户重发指令。
+
+| 缺项 | 发现与保存 |
+| --- | --- |
+| `account` | 用 `--account-name <已确认账号>`，不从文件名推断。 |
+| `expected_app_id` | 已确认该账号对应当前私有服务且 `server_app_id_available` 为真时用 `--use-server-app-id`，否则用 `--expected-app-id <已确认AppID>`。可同账号一起传入。 |
+| `server` | 按[微信连接说明](../server/README.md#连接)恢复已指定服务。`server` 为 `ssh` 或 `url` 只表示已发现入口，运行 `check` 核对。沿用已绑定的 SSH 别名，不猜测其他主机或向用户索取密钥正文。 |
+| `session_dir` | 按[浏览器操作](browser-operation.md)核对返回的适配器及隔离会话。优先已批准目录，否则参考 `suggested_session_dir`。新目录首次由用户确认，再用 `--session-dir <目录>` 和已确认账号绑定。不得自动打开日常 Profile。 |
+
+`init` 在本地完成，不安装工具、不创建登录态、不调用平台。配置损坏、被跟踪或锁冲突时，保留原件并报告。无服务配置的微信 API 仍可使用[本地直连](wechat-api.md)。没有 Bun 时保留原生浏览器流程。
 
 ## 私有目录
 
-每台设备在项目根目录维护自己的 `.distribution/`，先将 `/.distribution/` 加入项目的 `.gitignore`。不要在 Skill 源码中填写个人信息。下面是 `channels.json` 示例，仅配置已经核实的账号。没有偏好的平台可省略。
+每台设备在项目根目录维护自己的 `.distribution/`。`init` 自动补充 `/.distribution/` 忽略规则。下面的 `channels.json` 仅供核对字段，无需手工创建。
 
 ```json
 {

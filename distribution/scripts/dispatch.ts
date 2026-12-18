@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { runWechat } from './wechat-draft.ts';
-import { preferences } from './preferences.ts';
+import { initialize, preferences } from './preferences.ts';
 
 const publicArticle = {
   wechat: /^https:\/\/mp\.weixin\.qq\.com\/s\/[\w-]+$/,
@@ -82,14 +82,15 @@ export async function dispatch(args: string[]): Promise<Record<string, any>> {
   }
   const action = requested === 'default' ? fallback : requested;
   const base = { platform, action };
-  if (!['check', 'prepare', 'fill', 'draft', 'publish', 'verify'].includes(action))
-    throw new Error('Action: plan | default | check | prepare | fill | draft | publish | verify | result');
+  if (!['init', 'check', 'prepare', 'fill', 'draft', 'publish', 'verify'].includes(action))
+    throw new Error('Action: init | plan | default | check | prepare | fill | draft | publish | verify | result');
   const write = ['fill', 'draft', 'publish'].includes(action);
   const apiFields = ['expected-app-id', 'skill-dir', 'cover', 'theme', 'color', 'media-id'];
   const forwardedFields = ['account-name', 'input', ...apiFields];
-  const fields = ['via', 'authorized', ...forwardedFields];
+  const fields = action === 'init' ? ['via', 'account-name', 'expected-app-id', 'session-dir'] : ['via', 'authorized', ...forwardedFields];
   const { values: v, tokens } = parseArgs({ args: options, tokens: true, options: {
-    ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])), accepted: { type: 'boolean' },
+    ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
+    [action === 'init' ? 'use-server-app-id' : 'accepted']: { type: 'boolean' },
   } });
   const seen = new Set<string>();
   for (const token of tokens) {
@@ -100,6 +101,14 @@ export async function dispatch(args: string[]): Promise<Record<string, any>> {
   const account = v['account-name'] ?? prefs.account;
   if (via !== 'browser' && !(via === 'api' && platform === 'wechat' && !['fill','publish'].includes(action)))
     throw new Error('Unsupported route. Browser operations require a confirmed browser workflow.');
+  if (action === 'init') {
+    return initialize(platform, {
+      ...(v.via && { via }),
+      ...(v['account-name'] && { account: String(v['account-name']) }),
+      ...(v['expected-app-id'] && { expected_app_id: String(v['expected-app-id']) }),
+      ...(v['session-dir'] && { session_dir: String(v['session-dir']) }),
+    }, !!v['use-server-app-id']);
+  }
   if (write && (!account || !v.accepted || v.authorized !== action))
     throw new Error('Requires confirmed --account-name, --accepted and --authorized matching the action');
   if (!write && (v.accepted || v.authorized)) throw new Error('Read-only actions take no write approval');
@@ -107,16 +116,18 @@ export async function dispatch(args: string[]): Promise<Record<string, any>> {
   if ((write || action === 'prepare') && !v.input) throw new Error('Missing --input');
   if (via === 'browser') {
     if (apiFields.some(key => seen.has(key))) throw new Error('Browser route uses front matter, not API parameters');
+    if (action !== 'prepare' && !Object.keys(prefs).length) initialize(platform, {}, false, true);
     const manifest = write || action === 'prepare' ? prepareBrowser(platform, path.resolve(String(v.input)), write) : undefined;
     return { ...base, stage: action === 'prepare' ? 'prepared' : 'browser_required',
       account, adapter: 'publisher_' + platform, manifest,
-      session_dir: prefs.session_dir && account === prefs.account && action !== 'prepare'
+      session_dir: prefs.session_dir && account && account === prefs.account && action !== 'prepare'
         ? path.resolve(prefs.session_dir) : undefined,
       guide: 'references/platform-' + platform + '.md' };
   }
   if (v['media-id'] && action !== 'verify') throw new Error('--media-id is for verify only');
   if (action === 'draft' && !v['expected-app-id'] && !prefs.expected_app_id)
     throw new Error('Confirm --expected-app-id before uploading');
+  if (action !== 'prepare' && !Object.keys(prefs).length) initialize(platform);
   const forwarded = forwardedFields.filter(key => seen.has(key))
     .flatMap(key => ['--' + key, String(v[key])]);
   const result = await runWechat([action === 'draft' ? 'upload' : action, ...forwarded], prefs);

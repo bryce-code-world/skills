@@ -15,7 +15,7 @@ description: "将已验收的成稿投递到微信公众号、知乎、CSDN 或�
 
 ## 2. 执行
 
-在项目根目录用 Bun 运行 [dispatch.ts](scripts/dispatch.ts)。平台为 `wechat`、`zhihu`、`csdn`、`juejin`。先用 `plan` 读取[本机偏好](references/preferences.md)，核对本次目标。默认账号和动作不代表授权。仅在已确认验收和授权后传对应参数。
+在项目根目录用 Bun 运行 [dispatch.ts](scripts/dispatch.ts)。平台为 `wechat`、`zhihu`、`csdn`、`juejin`。分发前自动执行 `<平台> init`，按[本机偏好](references/preferences.md)补齐本次所需的 `missing` 项。已有配置直接复用，不重复询问。先查当前任务和已批准的渠道能力，仍缺信息才一次问清，保存后继续原任务。仅查看配置用 `plan`。偏好不代表写入授权。
 
 ```text
 bun <skill>/scripts/dispatch.ts <平台> <动作> [参数]
