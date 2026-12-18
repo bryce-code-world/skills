@@ -1,5 +1,18 @@
 # 浏览器操作与恢复
 
+## 接收任务
+
+用 `bun <skill>/scripts/dispatch.ts <平台> <动作>`，微信浏览器任务加 `--via browser`。已配置[本机偏好](preferences.md)时可省略默认账号。仅向已批准的适配器传递返回的 `session_dir`，作为该账号专用会话候选。先按下文核对目录、首次确认记录和页面账号。无路径时走首次初始化，禁止回退到日常浏览器。不得在报告或日志中保存路径。
+
+| 动作 | 参数与后续操作 |
+| --- | --- |
+| `check` | 仅查能力和账号，按下节执行预检 |
+| `verify` | `--account-name <账号>`，按已确认的目标查原对象，不打开新建入口 |
+| `prepare` | `--input <平台稿>`，仅生成本地载荷 |
+| `fill` / `draft` / `publish` | `--input <平台稿> --account-name <账号> --accepted --authorized <同一动作>`，按返回的 `manifest` 填充，仅执行该动作 |
+
+脚本不会操作浏览器。`adapter` 是待发现的工具名，`guide` 相对于 Skill 根目录。没有 Bun 时按下表选用[公众号](platform-wechat.md)、[知乎](platform-zhihu.md)、[CSDN](platform-csdn.md)或[掘金](platform-juejin.md)规则，核对同一授权和验收条件后使用原生载荷脚本。未知平台只交付人工步骤。
+
 ## 能力发现
 
 本文件只管理浏览器后端。微信公众号 API 草稿先按 [wechat-api.md](wechat-api.md) 执行，不依赖浏览器适配器。浏览器投递优先使用项目已经配置并实际暴露的固定渠道适配器：
@@ -30,6 +43,8 @@
 缺少任何完成当前动作所必需的能力时，进入首次能力预检与初始化协议：先区分适配器、浏览器运行时、隔离会话和页面能力的缺失。只有项目已有批准初始化入口且用户明确授权时，才引导执行对应初始化；没有入口、用户拒绝或初始化失败时停止自动投递，交付人工步骤。
 
 ## 首次初始化检查
+
+初始化状态独立记录。开始为 `capability_unchecked`，缺组件为 `bootstrap_required`，待确认目录为 `session_path_pending_user`，待用户登录为 `bootstrap_waiting_user`。核实能力、会话、页面和目标账号后才是 `capability_ready`，才可填充。缺批准入口、用户拒绝、初始化失败或无法确认账号时记 `bootstrap_blocked`，保留本地稿件，说明缺失项和人工操作步骤。
 
 首次调用某个平台适配器，或检测到能力状态变化时，按以下顺序执行只读检查：
 
@@ -66,7 +81,7 @@ Playwright MCP 是固定适配器缺失时的允许回退；必须已经配置�
 
 平台变化时重新读取页面结构。渠道 reference 只记录稳定字段和确认节点，不保存易失效选择器。
 
-投递前用 [payload-preparation.md](payload-preparation.md) 的原生脚本生成标准载荷。浏览器步骤只消费 `manifest.json`、`body.html` 或 `body.md`，按清单中的 `alt`、`caption` 和 `role` 核对图片语义，不得在任务现场重新编写 Markdown、DOCX 或 HTML 转换脚本。
+统一入口已调用[原生脚本](payload-preparation.md)。直接消费返回的 `manifest.json`、`body.html` 或 `body.md`，按清单中的 `alt`、`caption` 和 `role` 核对图片语义，不现场另写转换脚本。完成或中止后清理本次生成的临时载荷目录，不清理原稿、会话或回执。
 
 ## 幂等与恢复
 

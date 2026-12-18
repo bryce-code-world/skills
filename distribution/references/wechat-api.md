@@ -14,6 +14,8 @@
 
 ## 本地配置
 
+需要多地复用固定出口时，按[私有草稿服务](../server/README.md)配置 `.distribution/wechat-server.json`。宝玉排版留在本地，AppSecret 只放服务器。`check/upload/verify` 自动建立和释放 SSH 隧道，`prepare` 不连接 SSH。下面的本地直连方式仍可单独使用。
+
 凭据由用户写入项目 `.baoyu-skills/.env`，或上游支持的用户级文件/进程环境。项目 `.baoyu-skills/` 必须被 Git 整目录忽略。Agent 只检查是否完整，不输出内容：
 
 ```dotenv
@@ -27,7 +29,7 @@ WECHAT_APP_SECRET=<用户本机配置>
 
 ## 使用
 
-从项目根目录执行，以下路径均为示例，目标 AppID 和账号名来自本次已确认的后台：
+从项目根目录使用 `bun <distribution>/scripts/dispatch.ts wechat <动作>`。下列旧入口仍可用，参数沿用原名。统一入口将 `upload` 改称 `draft`，从[本机偏好](preferences.md)读取目标，未配置时传入已确认的 `--expected-app-id` 和 `--account-name`。另需 `--accepted --authorized draft`，分别表示已核对上游验收与本次保存授权。仅 `verify` 可带 `--media-id`。账号名用于记录，AppID 用于比对实际目标。
 
 ```powershell
 npx --yes bun <distribution>/scripts/wechat-draft.ts check --expected-app-id <AppID>
@@ -36,7 +38,7 @@ npx --yes bun <distribution>/scripts/wechat-draft.ts upload --input <article.md>
 npx --yes bun <distribution>/scripts/wechat-draft.ts verify --input <article.md> --cover <cover.png> --expected-app-id <AppID> --account-name <账号名>
 ```
 
-`check` 只报告安装和凭据完整性，不联网。`prepare` 用宝玉生成 HTML 和摘要，不调用微信 API。Windows 下直接使用当前 Bun 可执行文件运行宝玉渲染入口，避免上游 Markdown 上传路径内嵌 `spawnSync("npx")` 的平台差异；上传消费宝玉生成的 HTML，正文仍由宝玉转换。
+`check` 本地直连时离线检查，服务器模式只读请求账号信息。`credentials` 与 `expected_account` 都为真才表示配置匹配，不代表微信接口权限已验证。`prepare` 用宝玉生成 HTML 和摘要，不调用微信 API。Windows 下直接使用当前 Bun 可执行文件运行宝玉渲染入口，避免上游 Markdown 上传路径内嵌 `spawnSync("npx")` 的平台差异；上传消费宝玉生成的 HTML，正文仍由宝玉转换。
 
 `upload` 必须经过以下步骤：校验目标 AppID → 官方稳定凭证 → 分页查询全部草稿并检查同标题 → 排他创建持久化回执 → 宝玉上传封面并新增草稿一次 → `draft/get` 读回，比较完整正文顺序、标题、摘要、强调/标题/图片数量和封面存在性。上游原始输出不转发，避免错误信息泄露密钥。入口没有发布动作，也没有可配置 API 主机。
 

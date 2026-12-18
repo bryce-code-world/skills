@@ -1,0 +1,24 @@
+[Unit]
+Description=Private WeChat draft API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/wechat-drafts.env
+Environment=WECHAT_STATE_DIR=/var/lib/wechat-drafts
+ExecStart=/opt/wechat-draft-service/wechat-drafts
+StateDirectory=wechat-drafts
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+
+[Install]
+WantedBy=multi-user.target
