@@ -9,39 +9,10 @@ import { initialize, preferences } from './preferences.ts';
 import { browserPlan } from './browser.ts';
 import { prepareNote } from './xiaohongshu.ts';
 
-const publicArticle = {
-  xiaohongshu: /^https:\/\/www\.xiaohongshu\.com\/explore\/[a-f0-9]{24}$/i,
-  wechat: /^https:\/\/mp\.weixin\.qq\.com\/s\/[\w-]+$/,
-  zhihu: /^https:\/\/zhuanlan\.zhihu\.com\/p\/\d+$/,
-  csdn: /^https:\/\/blog\.csdn\.net\/[\w-]+\/article\/details\/\d+$/,
-  juejin: /^https:\/\/juejin\.cn\/post\/\d+$/,
-};
-type Platform = keyof typeof publicArticle;
-
-// Inputs are observations from one attempt. A button click is never proof.
-export function outcome(action: string, facts: string[], url?: string, platform?: Platform) {
-  const has = (fact: string) => facts.includes(fact);
-  const allowed: Record<string, string[]> = {
-    check: ['preflight'], fill: ['readback'],
-    draft: ['submitted', 'saved', 'readback', 'reopened', 'rendered'],
-    publish: ['submitted', 'published', 'public-match'],
-  };
-  if (!Object.hasOwn(allowed, action) || facts.some(f => f !== 'failed' && !allowed[action].includes(f)))
-    throw new Error('Evidence does not match action');
-  if (url && (!platform || !has('public-match') || !publicArticle[platform].test(url)))
-    throw new Error('Expected a canonical public article URL for the selected platform');
-  if (has('failed')) {
-    if (facts.length !== 1) throw new Error('Conflicting evidence');
-    return 'failed';
-  }
-  if (has('public-match') && url) return 'publish_verified';
-  if (has('published')) return 'published';
-  if (has('reopened') && has('readback') && has('rendered')) return 'draft_verified';
-  if (has('saved') || (has('reopened') && has('readback'))) return 'draft_saved';
-  if (action === 'fill' && has('readback')) return 'filled';
-  if (has('preflight')) return 'preflight_passed';
-  return 'unknown';
-}
+import { publicArticle, outcome, type Platform } from './evidence';
+import { reserve, summary } from './publication';
+import { track } from './review';
+export { outcome };
 
 function prepareBrowser(platform: Platform, input: string, requireCover: boolean) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'distribution-'));
@@ -77,6 +48,7 @@ export async function dispatch(args: string[], cliInstalled?: boolean): Promise<
     if (!observations || options.length > 3) throw new Error('result <action> <comma-separated evidence> [public-url]');
     return { platform, action: operation, status: outcome(operation, observations.split(','), url, platform), url };
   }
+  if (requested === 'track') return track(platform, options);
   const prefs = preferences(platform);
   const route = prefs.via ?? (platform === 'wechat' ? 'api' : 'browser');
   const fallback = prefs.default_action ?? 'check';
@@ -88,11 +60,11 @@ export async function dispatch(args: string[], cliInstalled?: boolean): Promise<
   const action = requested === 'default' ? fallback : requested;
   const base = { platform, action };
   if (!['init', 'check', 'prepare', 'fill', 'draft', 'publish', 'verify'].includes(action))
-    throw new Error('Action: init | plan | default | check | prepare | fill | draft | publish | verify | result');
+    throw new Error('Action: init | plan | default | check | prepare | fill | draft | publish | verify | result | track');
   const write = ['fill', 'draft', 'publish'].includes(action);
   const apiFields = ['expected-app-id', 'skill-dir', 'cover', 'theme', 'color', 'media-id'];
   const forwardedFields = ['account-name', 'input', ...apiFields];
-  const fields = action === 'init' ? ['via', 'account-name', 'expected-app-id', 'session-dir'] : ['via', 'authorized', ...forwardedFields];
+  const fields = action === 'init' ? ['via', 'account-name', 'expected-app-id', 'session-dir'] : ['via', 'authorized', ...(action === 'publish' ? ['retry-of'] : []), ...forwardedFields];
   const { values: v, tokens } = parseArgs({ args: options, tokens: true, options: {
     ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
     [action === 'init' ? 'use-server-app-id' : 'accepted']: { type: 'boolean' },
@@ -124,9 +96,25 @@ export async function dispatch(args: string[], cliInstalled?: boolean): Promise<
     if (apiFields.some(key => seen.has(key))) throw new Error('Browser route uses front matter, not API parameters');
     if (action !== 'prepare' && !Object.keys(prefs).length) initialize(platform, {}, false, true);
     const manifest = write || action === 'prepare' ? prepareBrowser(platform, path.resolve(String(v.input)), write) : undefined;
+    let attempt;
+    if (action === 'publish' && manifest) {
+      try {
+        const data = JSON.parse(fs.readFileSync(manifest,'utf8'));
+        const decision = reserve(platform, String(account), String(v.input), data.title, v['retry-of'] as string | undefined);
+        attempt = summary(decision.attempt);
+        if (!decision.created) {
+          fs.rmSync(path.dirname(manifest), { recursive:true });
+          return { ...base, stage:'verify_only', submit_allowed:false, attempt, guide:'references/publication.md' };
+        }
+      } catch (error) {
+        fs.rmSync(path.dirname(manifest), { recursive:true, force:true });
+        throw error;
+      }
+    }
     const profile = prefs.session_dir && account && account === prefs.account && action !== 'prepare'
       ? path.resolve(prefs.session_dir) : undefined;
     return { ...base, stage: action === 'prepare' ? 'prepared' : 'browser_required',
+      ...(attempt ? { attempt, tracking_guide:'references/publication.md' } : {}),
       account, adapter: 'publisher_' + platform, manifest,
       session_dir: profile,
       ...(action === 'prepare' ? {} : browserPlan(platform, profile, cliInstalled)),

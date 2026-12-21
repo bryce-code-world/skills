@@ -178,3 +178,14 @@ export function initialize(platform: string, additions: Preferences = {}, useSer
     missing, server: transport, server_app_id_available: !!server.expected_app_id,
     adapter: via === 'browser' ? 'publisher_' + platform : undefined, suggested_session_dir: suggested };
 }
+
+// Publication state contains private manuscript metadata. Never write it into tracked paths.
+export function protectLedger(file: string) {
+  checkPaths();
+  protectDirectory(true);
+  fs.mkdirSync(folder, { recursive:true, mode:0o700 });
+  for (const suffix of ['', '-journal', '-wal', '-shm']) {
+    const stat = fs.lstatSync(file + suffix, {throwIfNoEntry:false});
+    if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Unsafe publication database path');
+  }
+}

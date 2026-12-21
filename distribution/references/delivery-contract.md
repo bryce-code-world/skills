@@ -35,7 +35,7 @@
 - `check preflight` 仅在下表全部预检项通过时使用。`fill readback` 表示已回读编辑器必需字段。
 - `draft saved` 表示确认保存，`draft reopened,readback,rendered` 表示从草稿箱重开、核对内容素材、通过渠道实际渲染验收。API 成功已返回保存状态，不重复判定。
 - `publish published` 表示平台明确成功，`publish public-match <链接>` 表示已核验下表全部公开页面要素。仅传无需登录、不含临时参数的文章链接。脚本仅识别常见规范路径，其他形式按下表人工核验，禁止传入后台地址或凭据。
-- 仅提交过或等待审核用 `submitted`，明确失败单独传 `failed`。若同一回执同时提示“发布成功”和“正在审核”，只传 `submitted`，不叠加 `published`。复审按新一轮证据独立判定，保留历史结果。没有可判定证据时保留 `unknown`。无 Bun 时直接按下表判定。
+- 仅能确认提交用 `submitted`，明确审核中用 `reviewing`，等待人工用 `manual`，明确失败单独传 `failed`。若同一回执同时提示“发布成功”和“正在审核”，只传 `reviewing`，不叠加 `published`。复审按新一轮证据独立判定，保留历史结果。没有可判定证据时保留 `unknown`。无 Bun 时直接按下表判定。
 
 | 状态 | 最低证据 |
 | --- | --- |
@@ -45,10 +45,14 @@
 | `draft_verified` | 重新打开草稿后，标题、正文关键位置、素材和真实渲染符合要求 |
 | `published` | 平台明确反馈发布成功，但公开页面尚未完整核验 |
 | `publish_verified` | 公开地址可访问，账号、标题、正文关键位置和时间一致 |
+| `review_pending` | 原对象明确待审，继续只读复查 |
+| `awaiting_user` | 需要登录、扫码、人工发表或消除歧义 |
 | `unknown` | 操作后反馈不明，无法证明成功或失败 |
 | `failed` | 平台明确拒绝、校验失败或前置条件不满足 |
 
 有保存证据但无法打开真实草稿时可以报告 `draft_saved`，不能报告 `draft_verified`。CSDN 和掘金缺少独立封面核验时，不传 `rendered`。公开按钮点击成功不能单独证明 `published`。
+
+`result` 只做本地判定，不保存状态。正式发布用[发布与复查](publication.md)的 `track record` 记录并恢复同一对象。
 
 ## 分发报告
 

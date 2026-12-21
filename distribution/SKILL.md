@@ -1,6 +1,6 @@
 ---
 name: distribution
-description: "分发已验收的小红书图文笔记、微信公众号、知乎、CSDN 和掘金文章。支持渠道预检、预填、草稿、授权发布及核验、渠道追踪。支持 Playwright CLI 无头浏览器、Agent 内置浏览器、宿主浏览器及微信草稿 API。不负责创作、改写或制作素材。"
+description: "分发已验收的小红书图文笔记、微信公众号、知乎、CSDN 和掘金文章。支持渠道预检、预填、草稿、授权发布、防重复提交、审核复查、失败恢复和公开页核验。支持 Playwright CLI 无头浏览器、Agent 内置浏览器、宿主浏览器及微信草稿 API。不负责创作、改写、制作素材或采集运营数据。"
 ---
 
 # 分发
@@ -27,8 +27,16 @@ bun <skill>/scripts/dispatch.ts wechat draft --input <稿件> --cover <封面> -
 - [CSDN](references/platform-csdn.md) 和 [掘金](references/platform-juejin.md) 存稿时按各站流程上传独立封面，重开同一草稿核验。入口含「发布」时先确认它只展开设置。CSDN 营销退回按[原文复审流程](references/platform-csdn.md#审核退回与原文复审)处理。
 - `browser_required` 表示等待浏览器操作。登录、验证码和风控由用户完成。禁止读取或输出凭据、擅自安装工具或绕过平台限制。
 
-## 3. 核验与记录
+## 3. 发布结果闭环
+
+正式发布或追踪已有发布时，先读[发布与复查](references/publication.md)。每个渠道独立执行，某站待审不妨碍其余已授权渠道。
+
+1. 先用 `track list`、发布包追踪表和同账号后台查重。已有提交或人工发表只接管核验。新发布调用一次 `publish`，保存返回的 `attempt.id`。返回 `verify_only` 时禁止提交。收到载荷仍须核对目标和授权。
+2. 提交后立即用 `track record` 登记该次回执。遇到待审或结果不明，主动运行 `track watch` 或 `track wait` 复查循环。只查原对象，不补点发布。中断后恢复原记录。
+3. 明确失败先查原因。人工接管、授权修订、重新提交分别处理。后台已发布后核验规范公开页；一站一行回答是否成功、发布在哪里、未完成原因和下一步。
+
+## 4. 核验与记录
 
 - 同一动作只提交一次。结果不明先查原对象或回执，无法确认就报 `unknown`，不盲重试。排版不合格保留原草稿，获准后修正同一对象。
 - [微信 API 读回](references/platform-wechat.md)只到 `draft_saved`。各平台都要重新打开草稿核验真实渲染，公开发布核验公开页面。用[证据判定](references/delivery-contract.md#状态证据)确定状态。
-- 只读检查只汇报发现。发生外部操作后，在发布包根目录按[交付契约](references/delivery-contract.md)记录 `07-分发报告.md`，按[追踪契约](references/tracking-contract.md)维护 `08-渠道追踪.md`。报告已证实的结果、异常和需要用户接手的事项。
+- 普通只读检查只汇报发现。执行发布、恢复追踪或更新核验结果后，在发布包根目录按[交付契约](references/delivery-contract.md)记录 `07-分发报告.md`，按[追踪契约](references/tracking-contract.md)维护 `08-渠道追踪.md`。报告已证实的结果、异常和需要用户接手的事项。
