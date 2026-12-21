@@ -6,8 +6,11 @@ import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { runWechat } from './wechat-draft.ts';
 import { initialize, preferences } from './preferences.ts';
+import { browserPlan } from './browser.ts';
+import { prepareNote } from './xiaohongshu.ts';
 
 const publicArticle = {
+  xiaohongshu: /^https:\/\/www\.xiaohongshu\.com\/explore\/[a-f0-9]{24}$/i,
   wechat: /^https:\/\/mp\.weixin\.qq\.com\/s\/[\w-]+$/,
   zhihu: /^https:\/\/zhuanlan\.zhihu\.com\/p\/\d+$/,
   csdn: /^https:\/\/blog\.csdn\.net\/[\w-]+\/article\/details\/\d+$/,
@@ -43,6 +46,8 @@ export function outcome(action: string, facts: string[], url?: string, platform?
 function prepareBrowser(platform: Platform, input: string, requireCover: boolean) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'distribution-'));
   try {
+    const manifest = path.join(dir, 'manifest.json');
+    if (platform === 'xiaohongshu') return prepareNote(input, manifest);
     const win = process.platform === 'win32';
     const script = path.join(import.meta.dir, 'prepare_article');
     const args = win
@@ -51,7 +56,6 @@ function prepareBrowser(platform: Platform, input: string, requireCover: boolean
     const result = spawnSync(win ? 'powershell.exe' : 'sh', args, { windowsHide: true, encoding: 'utf8' });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error('Native preparation failed: ' + result.stderr.trim().split('\n')[0]);
-    const manifest = path.join(dir, 'manifest.json');
     const data = JSON.parse(fs.readFileSync(manifest, 'utf8'));
     if (data.platform !== platform || !data.title?.trim() || (requireCover && (!data.cover || !fs.statSync(data.cover).isFile())))
       throw new Error('Check platform, title and cover in front matter');
@@ -62,9 +66,10 @@ function prepareBrowser(platform: Platform, input: string, requireCover: boolean
   }
 }
 
-export async function dispatch(args: string[]): Promise<Record<string, any>> {
-  const [target, requested, ...options] = args;
-  if (!Object.hasOwn(publicArticle, target)) throw new Error('Platform: wechat | zhihu | csdn | juejin');
+export async function dispatch(args: string[], cliInstalled?: boolean): Promise<Record<string, any>> {
+  const [name, requested, ...options] = args;
+  const target = name === 'xhs' ? 'xiaohongshu' : name;
+  if (!Object.hasOwn(publicArticle, target)) throw new Error('Platform: ' + Object.keys(publicArticle).join(' | '));
   const platform = target as Platform;
   // Local result classification never loads credentials or calls a backend.
   if (requested === 'result') {
@@ -102,12 +107,13 @@ export async function dispatch(args: string[]): Promise<Record<string, any>> {
   if (via !== 'browser' && !(via === 'api' && platform === 'wechat' && !['fill','publish'].includes(action)))
     throw new Error('Unsupported route. Browser operations require a confirmed browser workflow.');
   if (action === 'init') {
-    return initialize(platform, {
+    const setup = initialize(platform, {
       ...(v.via && { via }),
       ...(v['account-name'] && { account: String(v['account-name']) }),
       ...(v['expected-app-id'] && { expected_app_id: String(v['expected-app-id']) }),
       ...(v['session-dir'] && { session_dir: String(v['session-dir']) }),
-    }, !!v['use-server-app-id']);
+    }, !!v['use-server-app-id'], false, cliInstalled);
+    return setup.via === 'browser' ? { ...setup, ...browserPlan(platform, undefined, cliInstalled) } : setup;
   }
   if (write && (!account || !v.accepted || v.authorized !== action))
     throw new Error('Requires confirmed --account-name, --accepted and --authorized matching the action');
@@ -118,10 +124,12 @@ export async function dispatch(args: string[]): Promise<Record<string, any>> {
     if (apiFields.some(key => seen.has(key))) throw new Error('Browser route uses front matter, not API parameters');
     if (action !== 'prepare' && !Object.keys(prefs).length) initialize(platform, {}, false, true);
     const manifest = write || action === 'prepare' ? prepareBrowser(platform, path.resolve(String(v.input)), write) : undefined;
+    const profile = prefs.session_dir && account && account === prefs.account && action !== 'prepare'
+      ? path.resolve(prefs.session_dir) : undefined;
     return { ...base, stage: action === 'prepare' ? 'prepared' : 'browser_required',
       account, adapter: 'publisher_' + platform, manifest,
-      session_dir: prefs.session_dir && account && account === prefs.account && action !== 'prepare'
-        ? path.resolve(prefs.session_dir) : undefined,
+      session_dir: profile,
+      ...(action === 'prepare' ? {} : browserPlan(platform, profile, cliInstalled)),
       guide: 'references/platform-' + platform + '.md' };
   }
   if (v['media-id'] && action !== 'verify') throw new Error('--media-id is for verify only');

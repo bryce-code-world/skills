@@ -1,6 +1,6 @@
 # 私有公众号草稿接口
 
-宝玉在调用端将 Markdown 转为 HTML；此服务在固定出口服务器上保存微信密钥，集中调用官方 API 上传封面、创建草稿、查询列表和读回。仅支持一个公众号和纯文字正文，不提供正式发表、群发、删除或通用代理。
+宝玉在调用端将 Markdown 转为 HTML；此服务在固定出口服务器上保存微信密钥，集中调用官方 API 上传封面、创建草稿、查询列表和读回。支持单个公众号的文字及图文草稿，不提供正式发表、群发、删除或通用代理。
 
 Go 1.23 标准库实现，无第三方依赖。使用 `go test -race ./...`、`go vet ./...` 验证；Windows 调用端可运行：
 
@@ -77,3 +77,7 @@ ssh -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:18873
 服务对同账号新增串行化，先分页检查同标题草稿，再上传封面。发起 `draft/add` 前把 `unknown` 回执持久化到 `/var/lib/wechat-drafts/`；成功后原子记录内容 ID。同一个操作键、相同载荷重试只读回已有草稿；键相同但内容变化会拒绝。结果未知时拒绝再次新增，应先检查后台；跨设备重复文章也由同标题检查保护。
 
 `draft_saved` 及 API 读回不等于真实排版验收。仍须按 Distribution 契约，从后台重新打开文章核对，之后才可记 `draft_verified`。服务仅保存操作哈希、状态和内容 ID，不保存源稿、封面、微信凭据或 Token 到回执。稳定 Token 在进程内使用，沿用官方普通模式，不强制刷新。错误仅返回安全代码，`wechat_error_40164` 表示白名单未匹配，`wechat_error_40125` 表示密钥无效。
+
+## 正文图协议
+
+GET /v1/account 的 body_images 标识图文能力。POST /v1/drafts 可传 images_base64 字符串数组，content 使用从 WECHATIMGPH_1 开始的连续占位符，每个仅一次。禁止直接传 img 标签。服务使用 media/uploadimg 获取微信图片地址，按顺序嵌入正文。操作回执额外返回 image_urls 和 thumb_media_id 供内部比对，不能写进公开报告。限制见 [微信 API](../references/wechat-api.md)。

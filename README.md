@@ -294,7 +294,8 @@ https://github.com/bryce-code-world/skills/tree/main/ai-multi-media-kit
 适用于：
 
 - 检查目标平台、账号、稿件、素材和本次授权；
-- 把验收通过的微信公众号、知乎、CSDN 或掘金文章预填或保存为草稿；
+- 将已验收的微信公众号、知乎、CSDN、掘金文章或[小红书图文笔记](distribution/references/platform-xiaohongshu.md)投递到对应编辑器，按平台能力保存草稿；
+- 浏览器操作优先使用带独立持久化目录的无头 Playwright CLI，其次使用 Agent 内置浏览器，最后使用宿主浏览器；
 - 在用户明确授权后公开发布，并从草稿箱或公开页面核验结果；
 - 区分已填充、草稿已保存、草稿已核验、已发布和发布已核验；
 - 在文章发布包目录维护渠道对象和规范公开链接，供后续数据追踪；

@@ -6,8 +6,8 @@
 
 - 上游：[JimLiu/baoyu-skills](https://github.com/JimLiu/baoyu-skills)，MIT；核对日期 2026-12-18，约 28.5k Stars。
 - 固定源码：`bf1ff076e25f8da4a339eb1c8cf03361fea5ea4c`，`baoyu-post-to-wechat` 1.118.2。
-- 复用 `scripts/md-to-wechat.ts` 与 `scripts/wechat-api.ts`，不复制或修改上游源码。只补充投递控制和官方只读接口。
-- 上游未关闭问题 #197 涉及浏览器编辑器可靠性，#241 涉及 HTML 图片路径；本入口走 API，首版拒绝正文图片，不把这些问题说成已修复。
+- 复用 `scripts/md-to-wechat.ts` 与 `scripts/wechat-api.ts`，不复制或修改上游源码。图文分支由私有服务负责素材与草稿 API。
+- 上游未关闭问题 #197 涉及浏览器编辑器可靠性，#241 涉及 HTML 图片路径；私有服务使用独立的图片上传流程。
 - Bun 1.4.5；依赖按上游 `scripts/bun.lock` 执行 `bun install --frozen-lockfile --ignore-scripts`，不升级锁文件。
 
 当前宿主默认从 `$CODEX_HOME/skills/baoyu-post-to-wechat`（未设置时为 `~/.codex/skills/baoyu-post-to-wechat`）发现；其他宿主显式传 `--skill-dir`。缺失时，只有在用户已授权接入/安装后，才使用宿主 `skill-installer` 的 GitHub 安装入口，固定上述 repo、path 和 ref；不能自动换源。安装后的 Skill 可在下一轮被宿主发现，当前轮可直接核对并调用已安装脚本。
@@ -40,7 +40,7 @@ npx --yes bun <distribution>/scripts/wechat-draft.ts verify --input <article.md>
 
 `check` 本地直连时离线检查，服务器模式只读请求账号信息。`credentials` 与 `expected_account` 都为真才表示配置匹配，不代表微信接口权限已验证。`prepare` 用宝玉生成 HTML 和摘要，不调用微信 API。Windows 下直接使用当前 Bun 可执行文件运行宝玉渲染入口，避免上游 Markdown 上传路径内嵌 `spawnSync("npx")` 的平台差异；上传消费宝玉生成的 HTML，正文仍由宝玉转换。
 
-`upload` 必须经过以下步骤：校验目标 AppID → 官方稳定凭证 → 分页查询全部草稿并检查同标题 → 排他创建持久化回执 → 宝玉上传封面并新增草稿一次 → `draft/get` 读回，比较完整正文顺序、标题、摘要、强调/标题/图片数量和封面存在性。上游原始输出不转发，避免错误信息泄露密钥。入口没有发布动作，也没有可配置 API 主机。
+`upload` 必须经过以下步骤：校验目标 AppID → 官方稳定凭证 → 分页查询全部草稿并检查同标题 → 排他创建持久化回执 → 私有服务或本地直连上传素材并新增草稿一次 → `draft/get` 读回，比较完整正文顺序、标题、摘要、强调/标题/图片数量和封面存在性。上游原始输出不转发，避免错误信息泄露密钥。入口没有发布动作，也没有可配置 API 主机。
 
 本地预览和回执存入忽略的 `.baoyu-skills/distribution/`，按输入文件绝对路径哈希定位。回执绑定账号、源稿、封面与 HTML 哈希；任何变化需人工审查。回执为 `unknown` 或已有 `media_id` 时禁止再次 `upload`。遇到超时或未知结果，先查询后台，再用 `verify --media-id <安全内容ID>` 恢复；不自动删回执或重发。
 
@@ -57,3 +57,11 @@ npx --yes bun test <distribution>/scripts/wechat-draft.test.ts
 ```
 
 官方依据：[获取草稿详情](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_getdraft.html)、[获取草稿列表](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_batchget.html)、[新增草稿](https://developers.weixin.qq.com/doc/subscription/api/draftbox/draftmanage/api_draft_add.html)、[发布权限](https://developers.weixin.qq.com/doc/subscription/guide/product/publish.html)。
+
+## 公众号正文图片
+
+本地 prepare 生成内嵌图片的预览。图文写入要求私有服务 check 返回 body_images 为真。每张图片独占一行，使用稿件目录内的 Markdown 相对路径，图注紧跟图片。最多 20 张 PNG/JPEG，每张最多 1 MiB，含封面的 JSON 请求上限 15 MiB。直接连接微信时限文字正文和封面。
+
+服务查重后按顺序上传正文图，再上传封面、创建一次草稿。verify 核对本地图片摘要、草稿正文、图片数量和 CDN 路径顺序及封面素材标识。图片内容或排版变化后停止自动复用。结果不明先查回执和原草稿，禁止直接重投。
+
+标题不超过 32 个字符。微信可能把封面居中裁成 1280 × 544，排版时在 2.35:1 画面内留足上下边距。读回时兼容 data-src 和 /640 缩放地址，仍逐张核对原始图片标识。

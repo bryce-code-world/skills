@@ -33,20 +33,23 @@ type service struct {
 }
 
 type draftInput struct {
-	AppID              string `json:"app_id"`
-	Title              string `json:"title"`
-	Digest             string `json:"digest"`
-	Author             string `json:"author"`
-	Content            string `json:"content"`
-	Cover              []byte `json:"cover_base64"`
-	NeedOpenComment    int    `json:"need_open_comment"`
-	OnlyFansCanComment int    `json:"only_fans_can_comment"`
+	Images             [][]byte `json:"images_base64,omitempty"`
+	AppID              string   `json:"app_id"`
+	Title              string   `json:"title"`
+	Digest             string   `json:"digest"`
+	Author             string   `json:"author"`
+	Content            string   `json:"content"`
+	Cover              []byte   `json:"cover_base64"`
+	NeedOpenComment    int      `json:"need_open_comment"`
+	OnlyFansCanComment int      `json:"only_fans_can_comment"`
 }
 
 type receipt struct {
-	Hash    string `json:"request_hash"`
-	Status  string `json:"status"`
-	MediaID string `json:"media_id,omitempty"`
+	ImageURLs []string `json:"image_urls,omitempty"`
+	Thumb     string   `json:"thumb_media_id,omitempty"`
+	Hash      string   `json:"request_hash"`
+	Status    string   `json:"status"`
+	MediaID   string   `json:"media_id,omitempty"`
 }
 
 var keyPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -71,7 +74,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1/account" {
-		respond(w, 200, map[string]any{"app_id": s.appID, "credentials_ready": s.appID != "" && s.secret != ""})
+		respond(w, 200, map[string]any{"body_images": true, "app_id": s.appID, "credentials_ready": s.appID != "" && s.secret != ""})
 		return
 	}
 	if s.appID == "" || s.secret == "" {
@@ -123,8 +126,8 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		lower := strings.ToLower(input.Content)
-		if strings.Contains(lower, "<script") || strings.Contains(lower, "<iframe") || strings.Contains(lower, "<img") {
-			respond(w, 400, map[string]string{"error": "text_articles_only"})
+		if strings.Contains(lower, "<script") || strings.Contains(lower, "<iframe") || strings.Contains(lower, "<img") || !validImages(input) {
+			respond(w, 400, map[string]string{"error": "invalid_markup_or_images"})
 			return
 		}
 		// ponytail: one account, serialize creates; split locks by account if multi-account support is required.
@@ -316,23 +319,22 @@ func (s *service) create(ctx context.Context, key string, input draftInput) (map
 				return nil, errors.New("draft_list_incomplete")
 			}
 		}
-		var upload bytes.Buffer
-		writer := multipart.NewWriter(&upload)
-		name := "cover.png"
-		if http.DetectContentType(input.Cover) == "image/jpeg" {
-			name = "cover.jpg"
+		for _, image := range input.Images {
+			uploaded, e := s.uploadImage(ctx, token, "media/uploadimg", image)
+			if e != nil {
+				return nil, e
+			}
+			link, _ := uploaded["url"].(string)
+			if !cdnImage(link) {
+				return nil, errors.New("invalid_image_url")
+			}
+			saved.ImageURLs = append(saved.ImageURLs, link)
 		}
-		part, partErr := writer.CreateFormFile("media", name)
-		if partErr != nil {
-			return nil, errors.New("cover_encode_failed")
+		input.Content = embedImages(input.Content, saved.ImageURLs)
+		if utf8.RuneCountInString(input.Content) >= 20000 || len(input.Content) >= 1<<20 {
+			return nil, errors.New("rendered_content_too_large")
 		}
-		if _, err = part.Write(input.Cover); err != nil {
-			return nil, errors.New("cover_encode_failed")
-		}
-		if err = writer.Close(); err != nil {
-			return nil, errors.New("cover_encode_failed")
-		}
-		material, err := s.request(ctx, "material/add_material?type=image", writer.FormDataContentType(), &upload, token)
+		material, err := s.uploadImage(ctx, token, "material/add_material?type=image", input.Cover)
 		if err != nil {
 			return nil, err
 		}
@@ -340,7 +342,7 @@ func (s *service) create(ctx context.Context, key string, input draftInput) (map
 		if thumb == "" {
 			return nil, errors.New("cover_id_missing")
 		}
-		saved = receipt{Hash: digest, Status: "unknown"}
+		saved.Hash, saved.Status, saved.Thumb = digest, "unknown", thumb
 		if err = s.writeReceipt(file, saved); err != nil {
 			return nil, err
 		}
@@ -362,6 +364,26 @@ func (s *service) create(ctx context.Context, key string, input draftInput) (map
 		return nil, err
 	}
 	return map[string]any{"status": "draft_saved", "media_id": saved.MediaID, "news_item": result["news_item"]}, nil
+}
+
+func (s *service) uploadImage(ctx context.Context, token, endpoint string, data []byte) (map[string]any, error) {
+	var upload bytes.Buffer
+	writer := multipart.NewWriter(&upload)
+	name := "cover.png"
+	if http.DetectContentType(data) == "image/jpeg" {
+		name = "cover.jpg"
+	}
+	part, partErr := writer.CreateFormFile("media", name)
+	if partErr != nil {
+		return nil, errors.New("cover_encode_failed")
+	}
+	if _, err := part.Write(data); err != nil {
+		return nil, errors.New("cover_encode_failed")
+	}
+	if err := writer.Close(); err != nil {
+		return nil, errors.New("cover_encode_failed")
+	}
+	return s.request(ctx, endpoint, writer.FormDataContentType(), &upload, token)
 }
 
 func main() {

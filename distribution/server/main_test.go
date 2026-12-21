@@ -33,7 +33,7 @@ func TestDraftServiceAuthAndPendingCredentials(t *testing.T) {
 }
 
 func TestDraftServiceConcurrencyPersistenceAndFailure(t *testing.T) {
-	var adds, uploads atomic.Int32
+	var adds, uploads, bodies atomic.Int32
 	var fail atomic.Bool
 	cover, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +46,15 @@ func TestDraftServiceConcurrencyPersistenceAndFailure(t *testing.T) {
 			data = map[string]any{"access_token": "private-token"}
 		case "/draft/batchget":
 			data = map[string]any{"total_count": 0, "item": []any{}}
+		case "/media/uploadimg":
+			bodies.Add(1)
+			file, _, e := r.FormFile("media")
+			if e != nil {
+				t.Error(e)
+			} else {
+				file.Close()
+			}
+			data = map[string]any{"url": "https://mmbiz.qpic.cn/test/a?x=1&y=2"}
 		case "/material/add_material":
 			uploads.Add(1)
 			if r.URL.Query().Get("type") != "image" {
@@ -63,6 +72,9 @@ func TestDraftServiceConcurrencyPersistenceAndFailure(t *testing.T) {
 			raw, _ := io.ReadAll(r.Body)
 			if !bytes.Contains(raw, []byte(`"article_type":"news"`)) || !bytes.Contains(raw, []byte(`"thumb_media_id":"cover"`)) {
 				t.Error("draft payload mismatch")
+			}
+			if bytes.Contains(raw, []byte("WECHATIMGPH_")) || !bytes.Contains(raw, []byte("mmbiz.qpic.cn/test/a")) {
+				t.Error("image slot not replaced")
 			}
 			if fail.Load() {
 				data = map[string]any{"errcode": 48001, "errmsg": "do-not-expose-private-token"}
@@ -83,7 +95,7 @@ func TestDraftServiceConcurrencyPersistenceAndFailure(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	state := t.TempDir()
 	s := &service{key: strings.Repeat("k", 32), appID: "account", secret: "secret", stateDir: state, baseURL: upstream.URL + "/", client: upstream.Client()}
-	input := draftInput{AppID: "account", Title: "Title", Content: "<p>Body</p>", Cover: cover}
+	input := draftInput{AppID: "account", Title: "Title", Content: "<p>Body</p><p>WECHATIMGPH_1</p>", Images: [][]byte{cover}, Cover: cover}
 	raw, err := json.Marshal(input)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +123,7 @@ func TestDraftServiceConcurrencyPersistenceAndFailure(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if adds.Load() != 1 || uploads.Load() != 1 {
+	if adds.Load() != 1 || uploads.Load() != 1 || bodies.Load() != 1 {
 		t.Fatalf("duplicate upstream mutations: adds=%d uploads=%d", adds.Load(), uploads.Load())
 	}
 	changed := input
@@ -159,5 +171,17 @@ func TestDraftServiceConcurrencyPersistenceAndFailure(t *testing.T) {
 	entries, err := os.ReadDir(state)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("receipt count %d, error %v", len(entries), err)
+	}
+}
+
+func TestSlots(t *testing.T) {
+	if !validImages(draftInput{Content: "text"}) || validImages(draftInput{Content: "WECHATIMGPH_1"}) || validImages(draftInput{Content: "WECHATIMGPH_1", Images: [][]byte{[]byte("bad")}}) {
+		t.Fatal("invalid image validation")
+	}
+	if cdnImage("https://mmbiz.qpic.cn.example.org/a") || cdnImage("javascript:bad") {
+		t.Fatal("invalid CDN accepted")
+	}
+	if got := embedImages("WECHATIMGPH_1 WECHATIMGPH_10", []string{"a", "b"}); !strings.Contains(got, `src="b"`) || strings.Contains(got, "/>0") {
+		t.Fatal(got)
 	}
 }

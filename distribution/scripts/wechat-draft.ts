@@ -59,6 +59,36 @@ export async function findDrafts(call: (endpoint: string, payload: unknown) => P
   }
 }
 
+export function articleImages(source: string, dir: string) {
+  const matches = [...source.matchAll(/^!\[[^\]\r\n]*\]\(([^()\r\n]+)\)\s*$/gm)];
+  if (/<img\b|WECHATIMGPH_|^!\[[^\]]*\]\[/im.test(source) || matches.length !== (source.match(/!\[/g) || []).length || matches.length > 20)
+    throw new Error('Use standalone Markdown images with local PNG/JPEG paths');
+  return matches.map(([, file]) => {
+    if (!/\.(png|jpe?g)$/i.test(file) || /[:\\]/.test(file) || path.isAbsolute(file)) throw new Error('Invalid image path');
+    const full = fs.realpathSync(path.resolve(dir, file));
+    const rel = path.relative(fs.realpathSync(dir), full);
+    if (rel.startsWith('..') || path.isAbsolute(rel) || fs.statSync(full).size > 1024 * 1024)
+      throw new Error('Image must be within article directory and at most 1 MiB');
+    const bytes = fs.readFileSync(full);
+    if (!/^(89504e470d0a1a0a|ffd8ff)/.test(bytes.subarray(0,8).toString('hex'))) throw new Error('Invalid PNG/JPEG');
+    return { file, bytes };
+  });
+}
+
+export function verifyImages(op: any, actual: any, count: number) {
+  if (!op.thumb_media_id || op.thumb_media_id !== actual.thumb_media_id) throw new Error('Cover readback mismatch');
+  const urls = [...String(actual.content).matchAll(/<img\b[^>]*?\s(?:data-)?src=["']([^"']+)["']/gi)].map(m => m[1]);
+  const canonical = (src: string) => {
+    const u = new URL(src.replace(/&amp;/g, '&'));
+    if (!/^https?:$/.test(u.protocol) || u.host !== 'mmbiz.qpic.cn' || u.username || u.password) throw new Error('Unexpected image CDN');
+    // draft/get rewrites the CDN size suffix from original (0) to 640.
+    return u.pathname.replace(/\/(?:0|640)$/, '/0');
+  };
+  if (count !== urls.length || count !== op.image_urls?.length || urls.some((u,i) => canonical(u) !== canonical(op.image_urls[i])))
+    throw new Error('Image readback order or count mismatch');
+  return count;
+}
+
 export function verifyArticle(expected: any, actual: any) {
   if (!actual || actual.title !== expected.title) throw new Error('Readback title mismatch');
   if (!actual.thumb_media_id) throw new Error('Readback cover missing');
@@ -107,6 +137,7 @@ export function articleTitle(source: string) {
   const heading = headings[0]?.[1].trim();
   const title = fields.get('title') ?? heading;
   if (!title || headings.length > 1 || (heading && heading !== title)) throw new Error('Missing or conflicting article title');
+  if (Array.from(title).length > 32) throw new Error('WeChat draft title exceeds 32 characters');
   if (!body.replace(/^#[ \t]+.*$/gm, '').trim()) throw new Error('Article body is empty');
   return title;
 }
@@ -162,7 +193,7 @@ async function execute({ action, values: v }: ReturnType<typeof parseArgs>, serv
   if (action === 'check') {
     if (serverURL) {
       const info = await remote('/v1/account');
-      return { baoyu: true, backend: 'server', credentials: info.credentials_ready, expected_account: !!expectedAppId && info.app_id === expectedAppId };
+      return { baoyu: true, backend: 'server', body_images: !!info.body_images, credentials: info.credentials_ready, expected_account: !!expectedAppId && info.app_id === expectedAppId };
     }
     return { baoyu: true, credentials: !!creds, expected_account: !!expectedAppId && creds?.appId === expectedAppId };
   }
@@ -172,13 +203,13 @@ async function execute({ action, values: v }: ReturnType<typeof parseArgs>, serv
   const title = articleTitle(source);
   if (!v.cover || !fs.existsSync(path.resolve(v.cover))) throw new Error('--cover must be an existing local image');
   const cover = path.resolve(v.cover);
-  // This first integration covers text articles. Image captions retain the existing browser route.
-  if (/!\[[^\]]*\]\(|<img\b/i.test(source)) throw new Error('Body images require the existing platform payload/caption workflow');
+  const images = articleImages(source, path.dirname(input));
+  if (images.length && action !== 'prepare' && !serverURL) throw new Error('Body images require the private draft server');
   const key = hash(input).slice(0, 16);
   const root = path.join(process.cwd(), '.baoyu-skills', 'distribution');
   const previewPath = path.join(root, 'previews', key + '.html');
   const receiptPath = path.join(root, 'receipts', key + '.json');
-  const sourceHash = hash(source), coverHash = hash(fs.readFileSync(cover));
+  const sourceHash = images.length ? hash(source + images.map(i => hash(i.bytes)).join('')) : hash(source), coverHash = hash(fs.readFileSync(cover));
   const receipt = fs.existsSync(receiptPath) ? JSON.parse(read(receiptPath)) : undefined;
   if (action === 'upload' && receipt) throw new Error('Receipt already exists (' + receipt.status + '); use verify, never blind retry');
 
@@ -199,10 +230,18 @@ async function execute({ action, values: v }: ReturnType<typeof parseArgs>, serv
   const html = read(previewPath);
   const content = html.match(/<div id="output">([\s\S]*?)<\/div>\s*<\/body>/)?.[1]?.trim()
     || html.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1]?.trim() || html;
-  const expected = { title, digest: rendered.summary, author: rendered.author || account.default_author || '', content };
-  if (rendered.contentImages?.length || /WECHATIMGPH_/.test(content)) throw new Error('Unexpected image placeholder');
+  const slots = content.match(/WECHATIMGPH_\d+/g) || [];
+  if (/<img\b/i.test(content) || (rendered.contentImages || []).length !== images.length || slots.length !== images.length ||
+      images.some((img,i) => slots[i] !== 'WECHATIMGPH_' + (i+1) || rendered.contentImages[i].originalPath !== img.file))
+    throw new Error('Image placeholder mismatch');
+  const preview = (body: string) => body.replace(/WECHATIMGPH_(\d+)/g, (_,n) => {
+    const bytes = images[Number(n)-1].bytes;
+    return '<img style="width:100%;height:auto" src="data:image/' + (bytes[0] === 137 ? 'png' : 'jpeg') + ';base64,' + bytes.toString('base64') + '">';
+  });
+  if (images.length) fs.writeFileSync(previewPath, preview(html));
+  const expected = { title, digest: rendered.summary, author: rendered.author || account.default_author || '', content: preview(content) };
   if (action === 'prepare') {
-    return { status: 'prepared', title, summary: rendered.summary, preview: previewPath, credentials_ready: !!creds };
+    return { status: 'prepared', images: images.length, title, summary: rendered.summary, preview: previewPath, credentials_ready: !!creds };
   }
   if (serverURL) {
     const info = await remote('/v1/account');
@@ -210,7 +249,9 @@ async function execute({ action, values: v }: ReturnType<typeof parseArgs>, serv
     if (!info.credentials_ready) throw new Error('Server WECHAT_APP_SECRET is not configured');
     if (!v['account-name']) throw new Error('--account-name must be confirmed in the official backend');
     if (receipt && (receipt.app_id !== expectedAppId || receipt.source_hash !== sourceHash || receipt.cover_hash !== coverHash || receipt.html_hash !== hash(content))) throw new Error('Source/account/cover/layout differs from saved receipt; manual review required');
-    const payload = { app_id: expectedAppId, title, digest: rendered.summary || '', author: expected.author, content, cover_base64: fs.readFileSync(cover).toString('base64'), need_open_comment: account.need_open_comment, only_fans_can_comment: account.only_fans_can_comment };
+    if (images.length && !info.body_images) throw new Error('Update the draft server for image support');
+    const payload = { ...(images.length ? { images_base64: images.map(i => i.bytes.toString('base64')) } : {}), app_id: expectedAppId, title, digest: rendered.summary || '', author: expected.author, content, cover_base64: fs.readFileSync(cover).toString('base64'), need_open_comment: account.need_open_comment, only_fans_can_comment: account.only_fans_can_comment };
+    if (Buffer.byteLength(JSON.stringify(payload)) > 15 * 1024 * 1024) throw new Error('Draft exceeds 15 MiB request limit');
     const operationKey = action === 'verify' && receipt?.operation_key ? receipt.operation_key : hash(JSON.stringify(payload));
     let mediaId = v['media-id'] || receipt?.media_id;
     if (receipt?.media_id && v['media-id'] && receipt.media_id !== v['media-id']) throw new Error('Media ID differs from saved receipt');
@@ -225,9 +266,14 @@ async function execute({ action, values: v }: ReturnType<typeof parseArgs>, serv
     if (!mediaId) throw new Error('Server outcome unknown; inspect the account draft box');
     const draft = await remote('/v1/drafts/' + encodeURIComponent(mediaId));
     if (draft.news_item?.length !== 1) throw new Error('Expected a single-article draft');
-    const checks = verifyArticle(expected, draft.news_item[0]);
+    const checks: any = verifyArticle(expected, draft.news_item[0]);
+    if (images.length) {
+      const op = await remote('/v1/operations/' + operationKey);
+      if (op.media_id !== mediaId) throw new Error('Operation draft mismatch');
+      checks.body_images = verifyImages(op, draft.news_item[0], images.length);
+    }
     const readbackPath = path.join(root, 'previews', key + '-readback.html');
-    fs.writeFileSync(readbackPath, draft.news_item[0].content);
+    fs.writeFileSync(readbackPath, draft.news_item[0].content.replace(/(<img\b[^>]*?\s)data-src=/gi, '$1src='));
     save(receiptPath, { status: 'draft_saved', app_id: expectedAppId, account: v['account-name'], title, media_id: mediaId, source_hash: sourceHash, cover_hash: coverHash, html_hash: hash(content), operation_key: operationKey, api_readback: checks, backend: 'server', time: new Date().toISOString() });
     return { status: 'draft_saved', backend: 'server', api_readback: checks, media_id: mediaId, title, preview: readbackPath, visual_verification: 'pending' };
   }

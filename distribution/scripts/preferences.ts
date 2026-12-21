@@ -33,7 +33,7 @@ type Preferences = {
 function validate(channels: Record<string, Preferences>) {
   const sessions = new Set<string>();
   for (const [name, value] of Object.entries(channels)) {
-    if (!['wechat','zhihu','csdn','juejin'].includes(name) || !value || typeof value !== 'object' || Array.isArray(value))
+    if (!['wechat','zhihu','csdn','juejin','xiaohongshu'].includes(name) || !value || typeof value !== 'object' || Array.isArray(value))
       throw new Error('Invalid channel in ' + file);
     const entry = value as Preferences;
     const fields = ['account','via','session_dir','default_action'];
@@ -97,7 +97,8 @@ function protectDirectory(writing: boolean) {
 }
 
 // One writer per project. Re-read under the lock so two channels cannot erase each other.
-export function initialize(platform: string, additions: Preferences = {}, useServerId = false, transientBrowser = false) {
+export function initialize(platform: string, additions: Preferences = {}, useServerId = false, transientBrowser = false,
+  cliInstalled = !!Bun.which('playwright-cli')) {
   checkPaths();
   const before = load();
   const current = before[platform] ?? {};
@@ -153,7 +154,7 @@ export function initialize(platform: string, additions: Preferences = {}, useSer
   const prefs = writing ? preferences(platform) : current;
   const missing = prefs.account ? [] : ['account'];
   let suggested: string | undefined;
-  if (via === 'browser' && !prefs.session_dir) {
+  if (via === 'browser' && cliInstalled && !prefs.session_dir) {
     missing.push('session_dir');
     const candidates = ['.distribution/sessions', '自媒体文章/渠道登录缓存', '自媒体文章/browser-sessions']
       .map(root => path.join(root, platform));

@@ -17,7 +17,11 @@ try {
         & go build -trimpath -o (Join-Path $build 'wechat-drafts') .
         if ($LASTEXITCODE -ne 0) { throw 'Linux build failed' }
     } finally { Pop-Location }
-    Copy-Item -LiteralPath (Join-Path $source 'wechat-drafts.service'),(Join-Path $source 'install.sh') -Destination $build
+    # Windows checkouts may have CRLF. Always stage UTF-8 LF for Linux.
+    foreach ($name in @('install.sh','wechat-drafts.service')) {
+        $text = [IO.File]::ReadAllText((Join-Path $source $name)).Replace("`r`n","`n")
+        [IO.File]::WriteAllText((Join-Path $build $name), $text, [Text.UTF8Encoding]::new($false))
+    }
     & ssh -o BatchMode=yes -o ConnectTimeout=10 $SshHost "mkdir -m 700 '$staging'"
     if ($LASTEXITCODE -ne 0) { throw 'Remote staging creation failed' }
     & scp (Join-Path $build 'wechat-drafts') (Join-Path $build 'wechat-drafts.service') (Join-Path $build 'install.sh') "${SshHost}:$staging/"

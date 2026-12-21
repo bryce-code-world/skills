@@ -278,7 +278,8 @@ Use $broadcast to identify the content task, material boundaries, and platform a
 Use it for:
 
 - Checking the target platform, account, accepted article, assets, and current authorization.
-- Prefilling or saving accepted WeChat, Zhihu, CSDN, and Juejin articles as drafts.
+- Prefilling accepted WeChat, Zhihu, CSDN, and Juejin articles or [Xiaohongshu image notes](distribution/references/platform-xiaohongshu.md), and saving drafts where supported.
+- Using headless Playwright CLI with a dedicated profile first, then the agent's in-app browser, then the host browser.
 - Publishing only after explicit authorization and verifying the result from the draft list or public page.
 - Distinguishing filled, draft-saved, draft-verified, published, and publish-verified states.
 - Maintaining channel objects and canonical public URLs in the article package for later data tracking.

@@ -13,7 +13,7 @@
 | `account` | 用 `--account-name <已确认账号>`，不从文件名推断。 |
 | `expected_app_id` | 已确认该账号对应当前私有服务且 `server_app_id_available` 为真时用 `--use-server-app-id`，否则用 `--expected-app-id <已确认AppID>`。可同账号一起传入。 |
 | `server` | 按[微信连接说明](../server/README.md#连接)恢复已指定服务。`server` 为 `ssh` 或 `url` 只表示已发现入口，运行 `check` 核对。沿用已绑定的 SSH 别名，不猜测其他主机或向用户索取密钥正文。 |
-| `session_dir` | 按[浏览器操作](browser-operation.md)核对返回的适配器及隔离会话。优先已批准目录，否则参考 `suggested_session_dir`。新目录首次由用户确认，再用 `--session-dir <目录>` 和已确认账号绑定。不得自动打开日常 Profile。 |
+| `session_dir` | 仅对需要持久化目录的后端补齐。Playwright CLI 优先复用已确认目录，新会话建议 `.distribution/sessions/<平台>/`。按[浏览器操作](browser-operation.md)确认后用 `--session-dir <目录>` 绑定账号。内置浏览器和宿主浏览器使用自己的登录态，无需为它们设置 CLI 目录。 |
 
 `init` 在本地完成，不安装工具、不创建登录态、不调用平台。配置损坏、被跟踪或锁冲突时，保留原件并报告。无服务配置的微信 API 仍可使用[本地直连](wechat-api.md)。没有 Bun 时保留原生浏览器流程。
 
@@ -38,7 +38,8 @@
     "session_dir": ".distribution/sessions/zhihu"
   },
   "csdn": { "via": "browser" },
-  "juejin": { "via": "browser" }
+  "juejin": { "via": "browser" },
+  "xiaohongshu": { "via": "browser", "account": "笔记账号", "session_dir": ".distribution/sessions/xiaohongshu" }
 }
 ```
 
@@ -48,5 +49,5 @@ SSH 别名、端口、服务密钥和服务对应的 AppID 单独放在同目录
 
 - `default` 执行配置的 `default_action`，只允许 `check` 或 `draft`，缺省为 `check`。明确指定动作时按本次指令执行。即使默认保存草稿也需实际验收和用户授权，传入 `--accepted --authorized draft`。配置不能授权公开发布。
 - 微信默认 `api`，其余平台只支持 `browser`。明确选择的 `--via` 优先。微信 API 使用成对的账号和 AppID，命令行与预设冲突时停止。服务器模式设置 `require_server: true`，缺少服务入口时停止，避免误用本机直连。旧微信命令也检查该限制。独立直连无需服务文件。
-- `session_dir` 指向已确认的专用浏览器目录，可以是绝对路径或相对项目根的路径。四个平台不得共用目录。脚本只把路径交给宿主，不创建登录态。显式切换浏览器账号时不沿用默认会话。真实登录和隔离检查遵循[浏览器操作](browser-operation.md)。
+- `session_dir` 指向已确认的专用浏览器目录，可以是绝对路径或相对项目根的路径。不同平台、账号不得共用目录。脚本只把路径交给执行工具，登录态由浏览器自己保存。显式切换浏览器账号时不沿用默认会话。真实登录和隔离检查遵循[浏览器操作](browser-operation.md)。
 - 使用原生脚本而没有 Bun 时，由宿主按以上偏好核对目标与动作，再执行[原生准备](payload-preparation.md)。不要把私有配置复制到报告、日志或聊天中。

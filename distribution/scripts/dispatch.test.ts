@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { dispatch, outcome } from './dispatch';
 import { articleTitle } from './wechat-draft';
+import { browserPlan } from './browser';
 
 // Tests must not pick up the caller's channel accounts or server configuration.
 let previous: string, workspace: string;
@@ -21,18 +22,74 @@ afterEach(() => {
 const config = '.distribution/channels.json';
 const readConfig = () => JSON.parse(fs.readFileSync(config, 'utf8'));
 
+test('CLI is headless with an isolated profile, then in-app and host browsers are candidates', async () => {
+  const dir = path.resolve('.distribution/sessions/xiaohongshu');
+  const cli = browserPlan('xiaohongshu', dir, true);
+  expect(cli.browser_order).toEqual(['playwright-cli','in-app','host']);
+  expect(cli.playwright?.open_args).toContain('--profile=' + dir);
+  expect(cli.playwright?.open_args).not.toContain('--headed');
+  expect(cli.playwright?.open_args).toContain('https://creator.xiaohongshu.com/publish/publish');
+  expect(browserPlan('zhihu', undefined, true).playwright).toBeUndefined();
+  const alt = browserPlan('xiaohongshu', dir, false);
+  expect(alt.browser_order).toEqual(['in-app','host']);
+  expect(alt.playwright).toBeUndefined();
+  const init = await dispatch(['xhs','init'], false);
+  expect(init.missing).toEqual(['account']);
+  expect(init.suggested_session_dir).toBeUndefined();
+  expect(init.browser_order).toEqual(['in-app','host']);
+});
+
+test('Xiaohongshu image notes preserve order, text and topics, with no publish side effect', async () => {
+  const first = await dispatch(['xhs','init'], true);
+  expect(first.platform).toBe('xiaohongshu');
+  expect(first.suggested_session_dir).toBe(path.join('.distribution','sessions','xiaohongshu'));
+  await dispatch(['xiaohongshu','init','--account-name','Writer','--session-dir',first.suggested_session_dir]);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  for (const name of ['第二张.png','first image.png']) fs.writeFileSync(name, png);
+  const note = '---\nplatform: xiaohongshu\ntitle: 我的笔记\nimages:\n  - first image.png\n  - 第二张.png\ntopics: [摄影, 城市]\n---\n第一段\n\n第二段🌈\n';
+  fs.writeFileSync('note.md',note);
+  const args = ['--input','note.md','--accepted','--authorized','draft'];
+  await expect(dispatch(['xhs','publish',...args])).rejects.toThrow('authorized');
+  await expect(dispatch(['xhs','draft',...args,'--via','api'])).rejects.toThrow('Unsupported');
+  const result = await dispatch(['xhs','draft',...args]);
+  try {
+    expect(result.stage).toBe('browser_required');
+    expect(result.status).toBeUndefined();
+    expect(result.guide).toBe('references/platform-xiaohongshu.md');
+    const data = JSON.parse(fs.readFileSync(result.manifest,'utf8'));
+    expect(data.images).toEqual([path.resolve('first image.png'),path.resolve('第二张.png')]);
+    expect(data.cover).toBe(data.images[0]);
+    expect(data.topics).toEqual(['摄影','城市']);
+    expect(data.body).toBe('第一段\n\n第二段🌈');
+    expect(data.title).toBe('我的笔记');
+    expect(fs.existsSync(result.session_dir)).toBe(false);
+  } finally { fs.rmSync(path.dirname(result.manifest),{recursive:true}); }
+  fs.writeFileSync('fake.png','not an image');
+  for (const bad of [note.replace('xiaohongshu','zhihu'), note.replace('第二张.png','absent.png'),
+    note.replace('第二张.png','fake.png'), note.replace('images:', 'cover: 第二张.png\nimages:'),
+    note.replace('images:', 'cover: ' + JSON.stringify(path.resolve('first image.png')) + '\nimages:'),
+    note.replace('第二张.png','../private.png'), note.replace('第二张.png','first image.png'),
+    note.replace(/images:[\s\S]*?topics:/,'images: []\ntopics:'), note.replace('第一段\n\n第二段🌈','')]) {
+    fs.writeFileSync('note.md',bad);
+    await expect(dispatch(['xhs','prepare','--input','note.md'])).rejects.toThrow();
+  }
+  const url = 'https://www.xiaohongshu.com/explore/0123456789abcdef01234567';
+  expect((await dispatch(['xhs','result','publish','public-match',url])).status).toBe('publish_verified');
+  await expect(dispatch(['xhs','result','publish','public-match',url+'?xsec_token=x'])).rejects.toThrow();
+});
+
 test('first use initializes only this platform and remembers confirmed fields across invocations', async () => {
   fs.writeFileSync('.gitignore', 'existing');
   await dispatch(['zhihu','plan']);
   await dispatch(['zhihu','result','draft','submitted']);
   expect(fs.existsSync(config)).toBe(false);
   fs.mkdirSync('自媒体文章/渠道登录缓存/zhihu', { recursive: true });
-  const first = await dispatch(['zhihu','init']);
+  const first = await dispatch(['zhihu','init'], true);
   expect(first.missing).toEqual(['account','session_dir']);
   expect(first.suggested_session_dir).toContain('渠道登录缓存');
   expect(Object.keys(readConfig())).toEqual(['zhihu']);
   expect(fs.readFileSync('.gitignore','utf8')).toBe('existing\n/.distribution/\n');
-  const partial = await dispatch(['zhihu','init','--account-name','Writer']);
+  const partial = await dispatch(['zhihu','init','--account-name','Writer'], true);
   expect(partial.missing).toEqual(['session_dir']);
   await dispatch(['zhihu','init','--session-dir',first.suggested_session_dir]);
   const content = fs.readFileSync(config,'utf8');

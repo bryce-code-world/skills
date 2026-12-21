@@ -1,6 +1,6 @@
 ---
 name: distribution
-description: "将已验收的成稿投递到微信公众号、知乎、CSDN 或掘金。用于渠道预检、预填、保存或核验草稿、明确授权的公开发布和渠道追踪。支持宝玉排版、微信草稿 API 与已批准的浏览器适配器。不负责创作、改写或制作素材。"
+description: "分发已验收的小红书图文笔记、微信公众号、知乎、CSDN 和掘金文章。支持渠道预检、预填、草稿、授权发布及核验、渠道追踪。支持 Playwright CLI 无头浏览器、Agent 内置浏览器、宿主浏览器及微信草稿 API。不负责创作、改写或制作素材。"
 ---
 
 # 分发
@@ -15,15 +15,15 @@ description: "将已验收的成稿投递到微信公众号、知乎、CSDN 或�
 
 ## 2. 执行
 
-在项目根目录用 Bun 运行 [dispatch.ts](scripts/dispatch.ts)。平台为 `wechat`、`zhihu`、`csdn`、`juejin`。分发前自动执行 `<平台> init`，按[本机偏好](references/preferences.md)补齐本次所需的 `missing` 项。已有配置直接复用，不重复询问。先查当前任务和已批准的渠道能力，仍缺信息才一次问清，保存后继续原任务。仅查看配置用 `plan`。偏好不代表写入授权。
+在项目根目录用 Bun 运行 [dispatch.ts](scripts/dispatch.ts)。平台为 `wechat`、`zhihu`、`csdn`、`juejin`、`xiaohongshu`（简写 `xhs`）。分发前自动执行 `<平台> init`，按[本机偏好](references/preferences.md)补齐本次所需的 `missing` 项。已有配置直接复用，只问无法确定的缺项，保存后继续原任务。仅查看配置用 `plan`。偏好不代表写入授权。
 
 ```text
 bun <skill>/scripts/dispatch.ts <平台> <动作> [参数]
 bun <skill>/scripts/dispatch.ts wechat draft --input <稿件> --cover <封面> --accepted --authorized draft
 ```
 
-- 微信纯文字草稿默认走 [API](references/wechat-api.md)。未配置账号时补 `--account-name` 和 `--expected-app-id`。脚本负责宝玉排版、账号检查、查重、上传和读回。API 不支持发布。缺凭据或调用失败时不自动切换写入方式。
-- 其他平台及明确选择的微信浏览器任务按[浏览器操作](references/browser-operation.md)执行。微信带正文图、预填或公开发布需指定 `--via browser`。按返回的 `guide` 只读目标渠道规则，使用已批准的适配器完成页面操作。没有 Bun 时浏览器路线保留[原生入口](references/payload-preparation.md)。
+- 微信草稿默认走 [API](references/wechat-api.md)。未配置账号时补 `--account-name` 和 `--expected-app-id`。脚本负责宝玉排版、账号检查、查重、上传和读回。API 不支持发布。缺凭据或调用失败时不自动切换写入方式。
+- [小红书图文](references/platform-xiaohongshu.md)使用有序图片和纯文本笔记。所有浏览器任务按[浏览器操作](references/browser-operation.md)及返回的 `guide` 执行，依次选择无头 Playwright CLI、Agent 内置浏览器、宿主浏览器。微信正文图使用私有草稿服务，见微信 API 说明。微信预填或公开发布指定 `--via browser`。
 - `browser_required` 表示等待浏览器操作。登录、验证码和风控由用户完成。禁止读取或输出凭据、擅自安装工具或绕过平台限制。
 
 ## 3. 核验与记录
