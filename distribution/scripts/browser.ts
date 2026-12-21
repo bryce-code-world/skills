@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { sessionPath } from './preferences';
 import { randomUUID } from 'node:crypto';
 
 const entry = {
@@ -19,7 +20,7 @@ export function browserPlan(platform: keyof typeof entry, profile?: string, inst
     playwright: installed && profile ? {
       session,
       output_dir: path.resolve('.distribution', 'artifacts', session),
-      open_args: ['-s=' + session, 'open', url, '--browser=chrome', '--profile=' + path.resolve(profile)],
+      open_args: ['-s=' + session, 'open', url, '--browser=chrome', '--profile=' + sessionPath(platform, profile)],
     } : undefined,
   };
 }

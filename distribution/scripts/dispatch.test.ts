@@ -86,7 +86,7 @@ test('first use initializes only this platform and remembers confirmed fields ac
   fs.mkdirSync('自媒体文章/渠道登录缓存/zhihu', { recursive: true });
   const first = await dispatch(['zhihu','init'], true);
   expect(first.missing).toEqual(['account','session_dir']);
-  expect(first.suggested_session_dir).toContain('渠道登录缓存');
+  expect(first.suggested_session_dir).toBe(path.join('.distribution','sessions','zhihu'));
   expect(Object.keys(readConfig())).toEqual(['zhihu']);
   expect(fs.readFileSync('.gitignore','utf8')).toBe('existing\n/.distribution/\n');
   const partial = await dispatch(['zhihu','init','--account-name','Writer'], true);
@@ -147,19 +147,38 @@ test('one-off browser checks do not load server secrets or bind an unknown sessi
   expect(readConfig().zhihu).toBeUndefined();
 });
 
+test('profiles stay within the project and platform even when old directories exist', async () => {
+  fs.mkdirSync('自媒体文章/browser-sessions/csdn', { recursive: true });
+  const first = await dispatch(['csdn','init','--account-name','Writer'], true);
+  const root = path.join('.distribution','sessions','csdn');
+  expect(first.suggested_session_dir).toBe(root);
+  for (const dir of ['自媒体文章/browser-sessions/csdn','sessions/csdn','.distribution/sessions',
+    '.distribution/sessions/zhihu',path.join(root,'..','..','outside'),path.resolve('../external')]) {
+    await expect(dispatch(['csdn','init','--session-dir',dir], true)).rejects.toThrow('session');
+    expect(readConfig().csdn.session_dir).toBeUndefined();
+  }
+  const account = path.resolve(root,'writer');
+  await dispatch(['csdn','init','--session-dir',account], true);
+  expect((await dispatch(['csdn','check'], true)).playwright.open_args).toContain('--profile=' + account);
+  fs.mkdirSync('outside');
+  fs.symlinkSync(path.resolve('outside'), '.distribution/sessions', process.platform === 'win32' ? 'junction' : 'dir');
+  await expect(dispatch(['csdn','verify'], true)).rejects.toThrow('session');
+  expect(fs.readdirSync('outside')).toEqual([]);
+});
+
 test('project preferences select the channel without granting permission or sharing sessions', async () => {
   fs.mkdirSync('.distribution');
   const set = (channels: unknown) => fs.writeFileSync('.distribution/channels.json', JSON.stringify(channels));
-  const zhihu = { account: 'Writer', via: 'browser', default_action: 'draft', session_dir: 'sessions/zhihu' };
+  const zhihu = { account: 'Writer', via: 'browser', default_action: 'draft', session_dir: '.distribution/sessions/zhihu' };
   set({ zhihu, wechat: { via: 'browser', account: 'News' } });
   expect((await dispatch(['zhihu','plan'])).default_action).toBe('draft');
   expect((await dispatch(['wechat','check'])).adapter).toBe('publisher_wechat');
-  expect((await dispatch(['zhihu','verify'])).session_dir).toBe(path.resolve('sessions/zhihu'));
+  expect((await dispatch(['zhihu','verify'])).session_dir).toBe(path.resolve('.distribution/sessions/zhihu'));
   expect(fs.existsSync('sessions')).toBe(false);
   expect((await dispatch(['zhihu','verify','--account-name','Other'])).session_dir).toBeUndefined();
   expect((await dispatch(['juejin','check'])).account).toBeUndefined();
   await expect(dispatch(['zhihu','default','--accepted','--input','article.md'])).rejects.toThrow('authorized');
-  set({ zhihu, csdn: { ...zhihu, session_dir: './sessions/zhihu' } });
+  set({ zhihu, csdn: { ...zhihu, session_dir: './.distribution/sessions/zhihu' } });
   await expect(dispatch(['zhihu','check'])).rejects.toThrow('session');
   set({ zhihu: { ...zhihu, default_action: 'publish' } });
   await expect(dispatch(['zhihu','default'])).rejects.toThrow();

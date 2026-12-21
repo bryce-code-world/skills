@@ -30,8 +30,25 @@ type Preferences = {
   require_server?: boolean;
 };
 
+// Validate even when the leaf does not exist: a parent junction can redirect Chrome.
+export function sessionPath(platform: string, value: string) {
+  const dir = path.resolve(value);
+  const root = path.resolve(folder, 'sessions', platform);
+  const relative = path.relative(root, dir);
+  const invalid = 'Browser session must stay in .distribution/sessions/' + platform;
+  if (relative && (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)))
+    throw new Error(invalid);
+  let current = process.cwd();
+  for (const part of path.relative(current, dir).split(path.sep)) {
+    if (process.platform === 'win32' && /:|[. ]$/.test(part)) throw new Error(invalid);
+    current = path.join(current, part);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw new Error(invalid);
+  }
+  return dir;
+}
+
 function validate(channels: Record<string, Preferences>) {
-  const sessions = new Set<string>();
   for (const [name, value] of Object.entries(channels)) {
     if (!['wechat','zhihu','csdn','juejin','xiaohongshu'].includes(name) || !value || typeof value !== 'object' || Array.isArray(value))
       throw new Error('Invalid channel in ' + file);
@@ -49,11 +66,8 @@ function validate(channels: Record<string, Preferences>) {
       throw new Error('Only check or draft can be a default');
     if (entry.expected_app_id && !entry.account) throw new Error('WeChat AppID requires a matching account');
     if (entry.session_dir) {
-      const dir = path.resolve(entry.session_dir);
-      const real = fs.existsSync(dir) ? fs.realpathSync(dir) : dir;
-      const id = process.platform === 'win32' ? real.toLowerCase() : real;
-      if (sessions.has(id)) throw new Error('Channels cannot share a browser session');
-      sessions.add(id);
+      if (!entry.account) throw new Error('Confirm account before binding a browser session');
+      sessionPath(name, entry.session_dir);
     }
   }
 }
@@ -156,9 +170,7 @@ export function initialize(platform: string, additions: Preferences = {}, useSer
   let suggested: string | undefined;
   if (via === 'browser' && cliInstalled && !prefs.session_dir) {
     missing.push('session_dir');
-    const candidates = ['.distribution/sessions', '自媒体文章/渠道登录缓存', '自媒体文章/browser-sessions']
-      .map(root => path.join(root, platform));
-    suggested = candidates.find(dir => fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) ?? candidates[0];
+    suggested = path.join(folder, 'sessions', platform);
   }
   if (via === 'api' && !prefs.expected_app_id) missing.push('expected_app_id');
   if (via === 'api' && prefs.require_server && !transport) missing.push('server');
