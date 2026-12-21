@@ -24,6 +24,7 @@ bun <skill>/scripts/dispatch.ts wechat draft --input <稿件> --cover <封面> -
 
 - 微信草稿默认走 [API](references/wechat-api.md)。未配置账号时补 `--account-name` 和 `--expected-app-id`。脚本负责宝玉排版、账号检查、查重、上传和读回。API 不支持发布。缺凭据或调用失败时不自动切换写入方式。
 - [小红书图文](references/platform-xiaohongshu.md)使用有序图片和纯文本笔记。独立浏览器会话统一保存到项目的 `.distribution/sessions/<平台>/`。已有本地草稿继续使用原浏览器。所有浏览器任务按[浏览器操作](references/browser-operation.md)及返回的 `guide` 执行，依次选择无头 Playwright CLI、Agent 内置浏览器、宿主浏览器。微信正文图使用私有草稿服务，见微信 API 说明。微信预填或公开发布指定 `--via browser`。
+- [CSDN](references/platform-csdn.md) 和 [掘金](references/platform-juejin.md) 存稿时按各站流程上传独立封面，重开同一草稿核验。入口含「发布」时先确认它只展开设置。CSDN 营销退回按[原文复审流程](references/platform-csdn.md#审核退回与原文复审)处理。
 - `browser_required` 表示等待浏览器操作。登录、验证码和风控由用户完成。禁止读取或输出凭据、擅自安装工具或绕过平台限制。
 
 ## 3. 核验与记录

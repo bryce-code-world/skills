@@ -190,7 +190,7 @@ description: "把一篇事实、观点和结论已经收敛的内部底稿，识
 
 - 微信公众号标准文章：读取 [platform-wechat.md](references/platform-wechat.md)。
 - 知乎独立文章：读取 [platform-zhihu.md](references/platform-zhihu.md)。
-- CSDN 技术文章：先通过技术内容准入门禁，再读取 [platform-csdn.md](references/platform-csdn.md)。
+- CSDN 技术文章：先通过技术内容准入门禁，再读取 [platform-csdn.md](references/platform-csdn.md)。涉及产品权益、工具教程或营销退回时，按[实操稿与营销退回](references/platform-csdn.md#实操稿与营销退回)核对技术问题、操作和证据。
 - 掘金技术文章：先通过技术内容准入门禁，再读取 [platform-juejin.md](references/platform-juejin.md)。
 
 CSDN 和掘金必须同时满足：

@@ -238,6 +238,20 @@ test('article checks need no private configuration or Baoyu installation', () =>
   }
 });
 
+test('CSDN review attempts and technical draft readback use separate evidence', async () => {
+  const result = async (platform: string, action: string, facts: string, ...url: string[]) =>
+    (await dispatch([platform, 'result', action, facts, ...url])).status;
+  for (const channel of ['csdn', 'juejin']) {
+    expect(await result(channel, 'draft', 'saved,reopened,readback')).toBe('draft_saved');
+    expect(await result(channel, 'draft', 'reopened,readback,rendered')).toBe('draft_verified');
+  }
+  expect(await result('csdn', 'publish', 'submitted')).toBe('unknown');
+  expect(await result('csdn', 'publish', 'failed')).toBe('failed');
+  expect(await result('csdn', 'publish', 'published')).toBe('published');
+  expect(await result('csdn', 'publish', 'public-match', 'https://blog.csdn.net/example/article/details/123')).toBe('publish_verified');
+  expect(fs.existsSync(config)).toBe(false);
+});
+
 test('evidence limits the status and never treats an editor URL as public', () => {
   expect(outcome('draft', ['submitted'])).toBe('unknown');
   expect(outcome('draft', ['saved','readback'])).toBe('draft_saved');
