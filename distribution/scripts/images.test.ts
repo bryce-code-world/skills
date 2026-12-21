@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { articleTitle, articleImages, verifyImages } from './wechat-draft';
+import { headingPlan, checkSections, articleTitle, articleImages, verifyImages } from './wechat-draft';
 test('only local image references and matching WeChat images in order', () => {
   for (const p of ['https://example.org/a.png', '../a.png','data:image/png,abc','/invalid.jpg'])
     expect(() => articleImages('![img](' + p + ')', process.cwd())).toThrow();
@@ -14,4 +14,13 @@ test('only local image references and matching WeChat images in order', () => {
 
 test('reject oversized titles before upload', () => {
   expect(() => articleTitle('# ' + '题'.repeat(33) + '\n正文')).toThrow('32');
+});
+
+test('keep first section when title is only in front matter', () => {
+  const src = '---\ntitle: "Article"\n---\n\nIntro\n\n## 1. First\n\n## 2. Next';
+  const {sections, markdown} = headingPlan(src);
+  expect(markdown).toContain('# DistributionTitle');
+  expect(headingPlan('# Article\n## First').markdown).toBe('# Article\n## First');
+  expect(() => checkSections(sections, '<h2>2. Next</h2>')).toThrow();
+  checkSections(sections, '<h2><span>1. First</span></h2><h2>2. Next</h2>');
 });

@@ -93,7 +93,7 @@ export function verifyArticle(expected: any, actual: any) {
   if (!actual || actual.title !== expected.title) throw new Error('Readback title mismatch');
   if (!actual.thumb_media_id) throw new Error('Readback cover missing');
   // Compare content, order, and emphasis, allowing platform whitespace changes.
-  const normalize = (text: string) => text.replace(/\s+/g, '');
+  const normalize = (text: string) => text.replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&').replace(/\s+/g, '');
   const text = (html: string) => normalize(html.replace(/<[^>]+>/g, ''));
   if (text(actual.content) !== text(expected.content)) throw new Error('Readback body mismatch');
   const tags = (html: string, tag: string) => [...html.matchAll(new RegExp('<' + tag + '\\b', 'gi'))].length;
@@ -103,6 +103,27 @@ export function verifyArticle(expected: any, actual: any) {
   if (expected.digest && actual.digest !== expected.digest) throw new Error('Readback digest mismatch');
   if ((actual.author || '') !== (expected.author || '')) throw new Error('Readback author mismatch');
   return { title: true, body: true, cover: true, structure: true, digest: true };
+}
+
+// Baoyu removes the first h1 OR h2. Supply a disposable h1 when
+// front matter carries the title and the first heading is a section.
+export function headingPlan(source: string) {
+  const head = source.match(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/)?.[0] || '';
+  const body = source.slice(head.length);
+  const plain = body.replace(/^(```+|~~~+)[^\n]*\n[\s\S]*?^\1\s*$/gm, '');
+  const sections = [...plain.matchAll(/^##[ \t]+(.+)$/gm)].map(m => m[1].trim());
+  const first = plain.match(/^#{1,2}[ \t]+/m)?.[0];
+  return { sections, markdown: first?.startsWith('##') ? head + '\n# DistributionTitle\n\n' + body : source };
+}
+
+export function checkSections(sections: string[], content: string) {
+  const actual = [...content.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)].map(m => m[1]);
+  const clean = (s: string) => s.replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&nbsp;/g,' ')
+    .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/[\s*_`]/g,'');
+  if (actual.length !== sections.length || actual.some((h,i) => {
+    const title = sections[i].replace(/\[([^\]]+)\]\([^)]+\)/g,'$1');
+    return !clean(h).includes(clean(title));
+  }) || content.includes('DistributionTitle')) throw new Error('Source and rendered section headings differ');
 }
 
 export function reserveReceipt(file: string, value: unknown) {
@@ -213,13 +234,28 @@ async function execute({ action, values: v }: ReturnType<typeof parseArgs>, serv
   const receipt = fs.existsSync(receiptPath) ? JSON.parse(read(receiptPath)) : undefined;
   if (action === 'upload' && receipt) throw new Error('Receipt already exists (' + receipt.status + '); use verify, never blind retry');
 
+  const plan = headingPlan(source);
+  let staging: string | undefined;
   let rendered: any;
   try {
-    rendered = runBaoyu(skill, 'md-to-wechat.ts', [input, '--theme', v.theme || 'simple', '--color', v.color || 'black']);
+    let renderInput = input;
+    if (plan.markdown !== source) {
+      staging = fs.mkdtempSync(path.join(os.tmpdir(), 'distribution-heading-'));
+      renderInput = path.join(staging, path.basename(input));
+      for (const { file, bytes } of images) {
+        const target = path.resolve(staging, file);
+        if (!target.startsWith(staging + path.sep)) throw new Error('Image outside staging area');
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, bytes);
+      }
+      fs.writeFileSync(renderInput, plan.markdown, { flag: 'wx' });
+    }
+    rendered = runBaoyu(skill, 'md-to-wechat.ts', [renderInput, '--theme', v.theme || 'simple', '--color', v.color || 'black']);
     const html = read(rendered.htmlPath);
     fs.mkdirSync(path.dirname(previewPath), { recursive: true });
     fs.writeFileSync(previewPath, html);
   } finally {
+    if (staging) fs.rmSync(staging, { recursive: true });
     // Only the directory returned by this invocation is owned by this operation.
     if (rendered?.htmlPath) {
       const owned = path.dirname(path.resolve(rendered.htmlPath));
@@ -230,6 +266,7 @@ async function execute({ action, values: v }: ReturnType<typeof parseArgs>, serv
   const html = read(previewPath);
   const content = html.match(/<div id="output">([\s\S]*?)<\/div>\s*<\/body>/)?.[1]?.trim()
     || html.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1]?.trim() || html;
+  checkSections(plan.sections, content);
   const slots = content.match(/WECHATIMGPH_\d+/g) || [];
   if (/<img\b/i.test(content) || (rendered.contentImages || []).length !== images.length || slots.length !== images.length ||
       images.some((img,i) => slots[i] !== 'WECHATIMGPH_' + (i+1) || rendered.contentImages[i].originalPath !== img.file))
