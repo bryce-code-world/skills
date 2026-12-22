@@ -11,7 +11,7 @@ journal_clean() {
 
 journal_check_path() {
   case "$1" in
-    0[1-6]-*|08-应用成果/*/说明.md|09-档案管理/0[123]-*|09-档案管理/04-资料包管理/state.json|个人全景档案.md|人生时间线.md) ;;
+    07-认知探索/0[3456]-*/X-*-对照.md|0[1-6]-*|08-应用成果/*/说明.md|09-档案管理/0[123]-*|09-档案管理/04-资料包管理/state.json|个人全景档案.md|人生时间线.md) ;;
     *) fail 'Invalid transaction path.' ;;
   esac
   case "/$1/" in *'/../'*|*'/./'*|*'//'*|*'\'*|*':'*|*'"'*) fail 'Unsafe path.' ;; esac
@@ -97,7 +97,7 @@ journal_run() {
   INPUT=$work/request
   v4_get "$INPUT" op
   op=$values
-  case "$op" in plan|preview|resume|context) ;; *) require_confirmed ;; esac
+  case "$op" in plan|preview|resume|context|coverage) ;; *) require_confirmed ;; esac
   if [ "$op" = recover ]; then
     journal_complete
     v4_get "$admin/state.json" 'profile_version progress_version'
@@ -115,7 +115,8 @@ EOF
   LC_ALL=C awk -v mode=journal -v schema="$spec" -v request="$INPUT" -v root="$ROOT" -v old="$old" \
       -v now="$(utc_now)" -v pkg="$pkg" -v subid="$subid" -v pv="$pv" -v cv="$cv" -v capture="$capture" \
       -v stage="$stage" -v archive="$archive" -v work="$work" -v hashes="$work/hashes" \
-      -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
+      -v matrixTemplate="$SCRIPT_DIR/../assets/profile-templates/target-package/主题覆盖矩阵.md" \
+      -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/interview.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
   if [ -s "$work/changes" ]; then
     printf '%s %s\n' "$pkg" "$subid" > "$stage/plan" || fail 'Cannot stage.'
     n=0

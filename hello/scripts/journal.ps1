@@ -1,4 +1,5 @@
 ﻿# Schema 4 interview journal. Stage a complete redo set before publishing any changes.
+. (Join-Path $PSScriptRoot 'interview.ps1')
 $ReviewFile = '09-档案管理/02-审核与核实/候选处置索引.json'
 $InboxFile = '09-档案管理/02-审核与核实/待确认信息.md'
 $ProgressFile = '09-档案管理/01-访谈与回访/访谈进度.md'
@@ -20,7 +21,7 @@ function Need-Fields($Object,[string]$Names) {
 }
 function Get-JournalPath($Rel) {
     if ($Rel -match '(^/|[:\\"\x00-\x1f]|(^|/)\.{1,2}(/|$)|[. ](/|$))' -or
-        $Rel -cnotmatch '^(0[1-6]-|08-应用成果/.+/说明\.md$|09-档案管理/0[123]-|09-档案管理/04-资料包管理/state\.json$|个人全景档案\.md$|人生时间线\.md$)') {
+        $Rel -cnotmatch '^(07-认知探索/0[3456]-[^/]+/X-[0-9]+-对照\.md$|0[1-6]-|08-应用成果/.+/说明\.md$|09-档案管理/0[123]-|09-档案管理/04-资料包管理/state\.json$|个人全景档案\.md$|人生时间线\.md$)') {
         Fail 'Unsafe journal destination.'
     }
     $p = $root
@@ -191,7 +192,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
     $q=Read-LayoutJson ([IO.Path]::GetFullPath($Values.input))
     Need-Fields $q 'op'
     $op=$q.op
-    $read=$op -cin 'resume','preview','context','plan'
+    $read=$op -cin 'resume','preview','context','plan','coverage'
     if (!$read) { Require-Confirmed $Confirmed }
     $spec=Read-LayoutJson (Join-Path $install 'assets/directory-schema.json')
     $admin=Join-Path $root '09-档案管理/04-资料包管理'
@@ -226,7 +227,10 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         foreach ($entry in $rows.Values) {
             if ($entry.status -ceq 'accepted') { $active.Add($entry.entity,$entry) }
         }
+        if ($op -ceq 'coverage') { Get-InterviewMatrix; return $reply }
         if ($op -ceq 'resume') {
+            $reply.focus=[string]$state.focus; $reply.streak=[int]$state.streak
+            $reply.checkpoint=($reply.streak -ge 6)
             $reply.pending=@($rows.Values | Where-Object status -ceq pending | ForEach-Object { $_.id })
             $reply.question=[string]$state.question
             return $reply
@@ -250,12 +254,16 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         }
         if ($op -ceq 'turn') {
             Need-Fields $q 'session turn question'
+            if ($q.PSObject.Properties['focus']) {
+                Need-Fields $q 'focus'
+                if ($q.focus -cnotmatch '^[a-z-]+$' -or (Read-Text $MatrixTemplate) -cnotmatch ('(?m)^\| '+$q.focus+' \| ')) { Fail 'Unknown focus.' }
+            }
             if ($q.session -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+$' -or $q.turn -cnotmatch '^T-[0-9]+$') { Fail 'Invalid turn.' }
             $id="S-$($q.session)-$($q.turn)"
             $reply.source=$id
             if ($rows.Contains($id)) {
-                foreach ($field in 'text','question','sensitivity','scope') {
-                    if ($rows[$id].$field -cne $q.$field) { Fail 'Turn conflict.' }
+                foreach ($field in 'text','question','sensitivity','scope','focus') {
+                    if ([string]$rows[$id].$field -cne [string]$q.$field) { Fail 'Turn conflict.' }
                 }
                 return $reply
             }
@@ -270,14 +278,21 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                 Invoke-Transfer
                 if ($read) { return $reply }
             }
+            'pause' { Set-InterviewCursor '' 0 '' }
+            'mark' { Get-InterviewMatrix }
+            'explore' { Write-Exploration }
+            'reflect' { Write-Exploration }
             'turn' {
                 $path="06-访谈记录/$($q.session.Substring(0,4))/$($q.session)/$($q.turn).md"
                 if ([IO.File]::Exists((Get-JournalPath $path))) { Fail 'Turn exists.' }
-                $rows[$id]=[PSCustomObject]@{id=$id;path=$path;text=$q.text;question=$q.question;scope=$q.scope;sensitivity=$q.sensitivity;status='active';at=$now}
+                $rows[$id]=[PSCustomObject]@{id=$id;path=$path;text=$q.text;focus=[string]$q.focus;question=$q.question;scope=$q.scope;sensitivity=$q.sensitivity;status='active';at=$now}
                 [void](Add-Change $path "# $id`n`n$($q.text)`n")
-                $state.progress_version++
-                $state | Add-Member -Force NoteProperty question $q.question
-                Set-View $ProgressFile @("版本 $($state.progress_version) · $id","下一问 $($q.question)")
+                $count=0
+                if ($q.focus) {
+                    $count=1
+                    if ($q.focus -ceq $state.focus -and $state.streak -lt 6) { $count=[int]$state.streak+1 }
+                }
+                Set-InterviewCursor ([string]$q.focus) $count $q.question
             }
             'propose' {
                 Need-Fields $q 'id entity topic source title previous occurred'
@@ -337,14 +352,14 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                     }
                     if ($item.status -cin 'pending','accepted') { $item.status='withdrawn' }
                 }
-                $state.progress_version++
-                $state | Add-Member -Force NoteProperty question ''
-                Set-View $ProgressFile @("版本 $($state.progress_version) · 请重新确认下一问")
+                Set-InterviewCursor '' 0 ''
+                if ($id.StartsWith('S-')) { Close-SourceExplorations }
             }
             default { Fail 'Unknown operation.' }
         }
         if ($reason -and $rows[$id]) { $rows[$id] | Add-Member -Force NoteProperty reason $reason }
         if ($invalid.Count) {
+            Get-InterviewMatrix
             foreach ($file in [IO.Directory]::EnumerateFiles((Join-Path $root '08-应用成果'),'说明.md','AllDirectories')) {
                 $body=Read-Text $file
                 if ($invalid | Where-Object { $body -cmatch ('(?<![a-zA-Z0-9_-])'+[regex]::Escape($_)+'(?![a-zA-Z0-9_-])') }) {

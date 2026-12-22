@@ -1,7 +1,7 @@
 interface:
   display_name: "你好"
-  short_description: "宿主支持时无需点名，在普通会话发现个人背景信号并维护分层资料包"
-  default_prompt: "使用 $hello 通过持续访谈建立或更新我的个人全景档案。"
+  short_description: "从具体经历出发，逐次追问，探索选择与价值取舍，维护个人档案"
+  default_prompt: "使用 $hello 从一件我想谈的事开始，每次只问一个问题，记录前先征求我的同意。"
 
 policy:
   allow_implicit_invocation: true

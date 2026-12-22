@@ -12,9 +12,16 @@ journal --root <已绑定目录> --input <本地请求.json> [--target <只读�
 
 请求使用 UTF-8 JSON 对象，文字用非空单行原文，不带控制符。用私有临时文件传入，完成后清理。禁止把正文放进命令行、仓库、测试日志或外部服务。返回结果也可能含私密内容。
 
-- `resume`、`preview`、`context`、`plan` 只读。其余操作必须获得相应授权后带 `--confirmed`。脚本无法证明用户看过内容或同意操作。
+- `resume`、`preview`、`context`、`plan`、`coverage` 只读。其余操作必须获得相应授权后带 `--confirmed`。脚本无法证明用户看过内容或同意操作。
 - 每次写入从 `status` 或上次结果取 `profile_version`、`progress_version`，分别传入 `version`、`progress`。恢复按原事务执行。版本冲突时重读、展示差异并重新确认，禁止仅刷新版本后强写。
 - `status` 只核对元数据。访谈操作会在本机校验包内文件摘要，须有相应本地访问授权。未获授权不执行，尤其不能把全包检查当作对外任务的最小读取授权。
+
+## 深度访谈（0.9.0 起）
+
+- 开始前核对 `capture_mode`。仅显式保存按本人指令，提示模式先询问，持续授权只适用于已约定范围的候选。无可靠知情记录时先说明情况并征询本人，不把旧版的 `record-disclosure` 或 `stage` 用于新版包。只聊时不调用存储。
+- `turn` 的 `focus` 填[矩阵](../assets/profile-templates/target-package/主题覆盖矩阵.md)中的主题 ID，如 `values`。与正式条目的 `topic` 目录路径分开。旧请求可省略，此时由会话自行计数。同一主题达到第六轮时，`checkpoint` 为真。先总结，等本人明确继续后再开始下一段。换主题从 1 计，重复提交不计数。
+- `resume` 返回当前 `focus`、`streak`、`checkpoint` 和原有待审项、下一问。若本人不愿继续，立即停止提问。只有获准保存进度时才用 `pause` 清空下一问和计数，不记录拒答原话。用 `mark` 明确拒答或不适用时，同时清空当前主题或其关联领域的续问，不改变其他行的覆盖状态。已经拒答的主题不自动重启。跨日、换设备或明确结束时使用新会话编号。
+- 用 [`coverage` 和 `mark`](coverage.md) 查询、更新主题及领域。用 [`explore` 和 `reflect`](exploration.md) 保存对照与本人回应。所有写入仍须版本、授权和事务保护。
 
 ## 续访与审核
 
@@ -28,7 +35,7 @@ journal --root <已绑定目录> --input <本地请求.json> [--target <只读�
 以下输入为虚构示例，版本与编号按实际结果填写。
 
 ```json
-{"op":"turn","version":1,"progress":1,"session":"2031-03-01-01","turn":"T-0001","text":"问：空闲时喜欢做什么？答：去散步。","question":"最近一次散步发生了什么？","scope":"private","sensitivity":"low"}
+{"op":"turn","focus":"behavior","version":1,"progress":1,"session":"2031-03-01-01","turn":"T-0001","text":"问：空闲时喜欢做什么？答：去散步。","question":"最近一次散步发生了什么？","scope":"private","sensitivity":"low"}
 ```
 
 ```json

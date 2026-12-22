@@ -119,6 +119,8 @@ def templates(spec, ids):
             if name == "README.md":
                 text += "\n" + "".join(f"- {p} — {d}\n" for p, d in spec["paths"].items()
                                       if p.endswith("/") and p.count("/") == 1)
+            if name.endswith("/主题覆盖矩阵.md"):
+                text = (INSTALL / "assets/profile-templates/target-package/主题覆盖矩阵.md").read_text(encoding="utf-8")
             files[name] = text.encode()
         else:
             files[name] = encode({})

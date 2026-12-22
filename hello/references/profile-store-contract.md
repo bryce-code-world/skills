@@ -24,6 +24,10 @@
 
 按[访谈与档案更新协议](journal.md)使用 `journal`。候选审核、正式写入、来源撤回、迁移与恢复共享同一套版本和事务规则。只有 `status`、`resolve-root` 属于轻量元数据查询。
 
+### 0.9.0 深度访谈（schema 4）
+
+新建包从[主题覆盖矩阵](../assets/profile-templates/target-package/主题覆盖矩阵.md)初始化。通过 `journal` 核对[访谈进度](journal.md)、[覆盖证据](coverage.md)和[认知探索](exploration.md)。`status` 仍只核对元数据，不推断覆盖状态。
+
 ### 旧版协议
 
 以下命令与规则适用于原有资料包。schema 3 继续使用 [target-protocol.md](target-protocol.md)，schema 1/2 仅作迁移输入。旧版只读探针可在没有绑定且无显式目录时使用 `HELLO_HOME`。不得将旧版访谈、候选、事务或迁移命令用于 schema 4。

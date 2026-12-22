@@ -53,7 +53,7 @@ class Journal(unittest.TestCase):
         args = ["--input", self.request]
         if legacy:
             args += ["--target", legacy]
-        if op not in ("resume", "preview", "context", "plan"):
+        if op not in ("resume", "preview", "context", "plan", "coverage"):
             if authorize:
                 args.append("--confirmed")
             fields.setdefault("version", self.version)
@@ -69,6 +69,123 @@ class Journal(unittest.TestCase):
 
     def rows(self):
         return json.loads((self.root / REVIEW).read_bytes())
+
+    def test_coverage_map(self):
+        template = self.app / "assets/profile-templates/target-package/主题覆盖矩阵.md"
+        matrix = self.root / "09-档案管理/01-访谈与回访/主题覆盖矩阵.md"
+        self.assertEqual(matrix.read_bytes(), template.read_bytes())
+        spec = json.loads((self.app / "assets/directory-schema.json").read_bytes())
+        paths = {p for p in spec["paths"] if p[:2] in ("01","02","03") and p.count("/") == 2}
+        domains, topics, mapped = set(), set(), set()
+        for line in template.read_text(encoding="utf8").splitlines():
+            if not line.startswith("| "):
+                continue
+            cells = line.split(" | ")
+            if cells[2] == "领域":
+                domains.add(cells[1] + "/")
+                mapped.update(cells[4].split(","))
+            elif cells[2] in ("基线必答", "可长期补充"):
+                topics.add(cells[0][2:])
+        self.assertEqual((len(topics), len(domains)), (17, 31))
+        self.assertEqual(mapped, topics)
+        self.assertEqual(domains, paths)
+        before = snapshot(self.root)
+        info = self.call("coverage")
+        self.assertEqual(set(info["states"]), topics | {p[:2]+"."+p.split("/")[1][:2] for p in paths})
+        self.assertEqual(set(info["states"].values()), {"not_started"})
+        self.assertFalse(info["baseline_ready"])
+        self.assertFalse(info["coverage_complete"])
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_coverage_evidence(self):
+        matrix = self.root / "09-档案管理/01-访谈与回访/主题覆盖矩阵.md"
+        matrix.write_bytes("# 主题覆盖矩阵\n\n主题编号、覆盖状态和最低证据\n".encode())
+        self.cli("rebuild-index", "--confirmed")
+        previous = matrix.read_bytes()
+        self.assertEqual(self.call("coverage")["states"]["situation"], "not_started")
+        self.assertEqual(matrix.read_bytes(), previous)
+        self.call("mark", id="situation", status="confirmed_minimum", evidence="C-1", ok=False)
+        self.call("mark", id="health", status="declined", authorize=False, ok=False)
+        self.call("mark", id="fake", status="declined", ok=False)
+        self.call("turn", **TURN)
+        self.call("propose", **ITEM)
+        self.call("mark", id="situation", status="confirmed_minimum", evidence="C-1", ok=False)
+        token = self.call("preview", id="C-1")["review"]
+        self.call("accept", id="C-1", previous="new", review=token)
+        self.call("mark", id="situation", status="confirmed_minimum", evidence="C-1")
+        for key in ("chapters", "work", "capability"):
+            self.call("mark", id=key, status="not_applicable")
+        self.call("mark", id="health", status="declined")
+        self.call("mark", id="values", status="conflicted", evidence=SOURCE)
+        self.call("mark", id="03.06", status="deepened", evidence="C-1")
+        info = self.call("coverage")
+        self.assertTrue(info["baseline_ready"])
+        self.assertFalse(info["coverage_complete"])
+        for key, value in {"health": "declined", "work": "not_applicable", "values": "conflicted",
+                           "emotion": "not_started", "03.06": "deepened", "03.05": "not_started"}.items():
+            self.assertEqual(info["states"][key], value)
+        self.call("withdraw", id=SOURCE, reason="撤回")
+        info = self.call("coverage")
+        self.assertFalse(info["baseline_ready"])
+        self.assertEqual(info["states"]["03.06"], "stale")
+        self.cli("validate")
+
+    def test_exploration(self):
+        self.call("turn", **dict(TURN, text="我想自己安排周末。"))
+        other = self.call("turn", **dict(TURN, turn="T-0002", text="我主动接了周末班。"))["source"]
+        item = dict(id="X-1", kind="03", left=SOURCE, right=other, difference="希望自主，却主动排班",
+                    support="上月曾拒绝加班", counter="这次主动报名", hypothesis="可能偏好固定作息")
+        self.call("explore", **dict(item, right=SOURCE), ok=False)
+        self.call("explore", **item, authorize=False, ok=False)
+        self.call("explore", **item)
+        path = self.root / "07-认知探索/03-言行差异/X-1-对照.md"
+        for field in ("left", "right", "difference", "support", "counter", "hypothesis"):
+            self.assertIn(item[field], path.read_text(encoding="utf8"))
+        self.call("reflect", id="X-1", decision="unknown")
+        self.assertIn("unknown", path.read_text(encoding="utf8"))
+        self.call("reflect", id="X-1", decision="corrected", response="是想和同事换班")
+        self.assertIn("是想和同事换班", path.read_text(encoding="utf8"))
+        self.call("reflect", id="X-1", decision="denied")
+        self.call("reflect", id="X-1", decision="endorsed", ok=False)
+        self.call("context", id="X-1", ok=False)
+        self.call("propose", **dict(ITEM, source="X-1"), ok=False)
+        self.assertEqual(self.call("resume")["question"], "")
+        self.assertNotIn(item["hypothesis"], (self.root / "个人全景档案.md").read_text(encoding="utf8"))
+        self.call("explore", **dict(item, id="X-2", kind="06", hypothesis="可能在意同事之间的互助"))
+        self.call("withdraw", id=SOURCE, reason="撤回")
+        self.call("reflect", id="X-2", decision="endorsed", ok=False)
+        self.cli("validate")
+
+    def test_decline_stops_cursor(self):
+        self.call("turn", **TURN, focus="health")
+        self.call("mark", id="health", status="declined")
+        paused = self.call("resume")
+        self.assertEqual((paused["question"], paused["streak"]), ("", 0))
+        self.assertEqual(self.call("coverage")["states"]["health"], "declined")
+
+    def test_declined_domain(self):
+        self.call("turn", **TURN, focus="values")
+        self.call("mark", id="03.06", status="declined")
+        self.assertEqual(self.call("resume")["question"], "")
+        states = self.call("coverage")["states"]
+        self.assertEqual((states["values"], states["03.06"]), ("not_started", "declined"))
+
+    def test_interview_pacing(self):
+        self.call("turn", **TURN, focus="missing", ok=False)
+        for n in range(1, 7):
+            fields = dict(TURN, turn=f"T-{n:04}", focus="values")
+            result = self.call("turn", **fields)
+            self.assertEqual(result["streak"], n)
+            self.assertEqual(result["checkpoint"], n == 6)
+        self.call("turn", **fields)
+        self.assertEqual(self.call("resume")["streak"], 6)
+        self.assertTrue(self.call("resume")["checkpoint"])
+        self.call("turn", **dict(TURN, turn="T-0007", focus="emotion"))
+        self.assertEqual(self.call("resume")["streak"], 1)
+        self.call("pause")
+        paused = self.call("resume")
+        self.assertEqual((paused["question"], paused["streak"]), ("", 0))
+        self.cli("validate")
 
     def test_cognitive_topic_upgrade(self):
         old = "02-心理世界/06-思维与决策/04-决策习惯"

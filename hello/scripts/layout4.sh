@@ -40,6 +40,7 @@ v4_init() {
             */manifest.json) printf '{%s}\n' "$ids" ;;
             */state.json) printf '{%s,"profile_version":1,"progress_version":1,"capture_mode":"prompt"}\n' "$ids" ;;
             *.json) printf '{}\n' ;;
+            */主题覆盖矩阵.md) cat "$SCRIPT_DIR/../assets/profile-templates/target-package/主题覆盖矩阵.md" ;;
             *.md) title=${rel##*/}; printf '# %s\n\n%s\n' "${title%.md}" "$duty"
               if [ "$rel" = README.md ]; then
                 printf '\n'; awk -F '\t' '/^[^/]+\// && $1 ~ /^[^/]+\/$/ {print "- " $1 " — " $2}' "$work/templates"

@@ -135,6 +135,7 @@ function propose(  id,s,t,e,p,prev,i,n,keys) {
     for(i=1;i<=n;i++) row[id,keys[i]]=q[keys[i]]
 }
 function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,dirty,info) {
+    if(invalidCount) matrix()
     all="{"
     for(i=1;i<=count;i++) {
         x=ids[i]
@@ -165,10 +166,11 @@ function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,d
     pv++
     change(logFile,body "\n- " now " · v" pv " · " op " " id " " reason)
     info="{\"schema_version\":4,\"package_id\":" quote(pkg) ",\"subject_id\":" quote(subid) ",\"capture_mode\":" quote(capture)
-    change(state,info ",\"profile_version\":" pv ",\"progress_version\":" cv ",\"question\":" quote(question) "}")
+    change(state,info ",\"profile_version\":" pv ",\"progress_version\":" cv ",\"question\":" quote(question) ",\"focus\":" quote(focus) ",\"streak\":" (streak+0) "}")
     result(extra)
 }
 BEGIN {
+    matrixPath="09-档案管理/01-访谈与回访/主题覆盖矩阵.md"
     review="09-档案管理/02-审核与核实/候选处置索引.json"
     inboxFile="09-档案管理/02-审核与核实/待确认信息.md"
     progressFile="09-档案管理/01-访谈与回访/访谈进度.md"
@@ -181,9 +183,9 @@ BEGIN {
     for(k in data) { q[k]=data[k]; if(index(k,"mapping" SUBSEP)==1) mapped++ }
     for(k in numeric) num[k]=1
     op=q["op"]; id=q["id"]
-    load(root "/" state); question=data["question"]
+    load(root "/" state); question=data["question"]; focus=data["focus"]; streak=data["streak"]+0
     load(root "/" review)
-    nf=split("id path at status sensitivity scope entity source topic title text previous occurred confirmed reason question original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity",fields," ")
+    nf=split("id path at status sensitivity scope entity source topic title text previous occurred confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity",fields," ")
     for(i=1;i<=nkeys;i++) {
         k=keys[i]
         if(split(k,part,SUBSEP)==1) remember(k)
@@ -198,7 +200,8 @@ BEGIN {
     }
     while((getline l < hashes)>0) files[substr(l,66)]=substr(l,1,64)
     close(hashes)
-    if(op=="resume") result(",\"pending\":[" pendingList "],\"question\":" quote(question))
+    if(op=="coverage") matrix()
+    if(op=="resume") result(pace() ",\"pending\":[" pendingList "],\"question\":" quote(question))
     if(op=="preview") {
         if(row[id,"status"]!="pending") error("Not pending")
         result(",\"review\":" quote(files[review] "-" id) ",\"before\":" record(active[row[id,"entity"]]) ",\"after\":" record(id))
@@ -216,10 +219,11 @@ BEGIN {
     }
     if(op=="turn") {
         need("session turn question")
+        if("focus" in q) checkFocus(q["focus"])
         if(q["session"]!~/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9]+$/ || q["turn"]!~/^T-[0-9]+$/) error("Invalid turn")
         id="S-" q["session"] "-" q["turn"]
         extra=",\"source\":" quote(id)
-        split("text scope sensitivity question",props," ")
+        split("text scope sensitivity question focus",props," ")
         if(tolower(id) in used) {
             for(i in props) if(("x" row[id,props[i]])!=("x" q[props[i]])) error("Turn conflict")
             result(extra)
@@ -233,9 +237,11 @@ BEGIN {
         for(i in props) row[id,props[i]]=q[props[i]]
         row[id,"at"]=now; row[id,"status"]="active"; row[id,"path"]=p
         change(p,"# " id "\n\n" q["text"])
-        question=q["question"]; cv++
-        view(progressFile,"版本 " cv " · " id "\n下一问 " question)
+        cursor(q["focus"],q["question"])
     } else if(op=="propose") propose()
+    else if(op=="mark") matrix()
+    else if(op=="pause") cursor("","")
+    else if(op=="explore" || op=="reflect") explore()
     else if(op~/^(plan|import|rollback)$/) migrate()
     else if(op=="skip" || op=="reject") {
         if(row[id,"status"]!="pending") error("Not pending")
@@ -267,8 +273,8 @@ BEGIN {
             }
             if(row[x,"status"]~/^(accepted|pending)$/) row[x,"status"]="withdrawn"
         }
-        cv++; question=""
-        view(progressFile,"版本 " cv " · 请重新确认下一问")
+        cursor("","")
+        if(id~/^S-/) closeComparisons()
     } else error("Unknown operation")
     save()
 }

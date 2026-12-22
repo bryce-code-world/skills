@@ -100,6 +100,9 @@ function New-LayoutFiles($Root, $Spec) {
         $data = '{}'
         if ($name.EndsWith('.md')) {
             $data = "# $([IO.Path]::GetFileNameWithoutExtension($name))`n`n$($Spec.paths.$name)"
+            if ($name.EndsWith('/主题覆盖矩阵.md')) {
+                $data = (Read-Text (Join-Path $PSScriptRoot '../assets/profile-templates/target-package/主题覆盖矩阵.md')).TrimEnd("`n")
+            }
             if ($name -ceq 'README.md') {
                 $data += "`n"
                 foreach ($dir in $dirs) { $data += "`n- $dir — $($Spec.paths.$dir)" }
