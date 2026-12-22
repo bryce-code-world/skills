@@ -70,6 +70,28 @@ class Journal(unittest.TestCase):
     def rows(self):
         return json.loads((self.root / REVIEW).read_bytes())
 
+    def test_cognitive_topic_upgrade(self):
+        old = "02-心理世界/06-思维与决策/04-决策习惯"
+        new = "02-心理世界/06-认知与思维模式/04-决策模式"
+        schema = self.app / "assets/directory-schema.json"
+        current = schema.read_bytes()
+        # Stage a candidate under the previous topic, then upgrade only the installation.
+        schema.write_bytes(current.replace((new + "/").encode(), (old + "/").encode()))
+        self.call("turn", **TURN)
+        self.call("propose", **dict(ITEM, topic=old))
+        schema.write_bytes(current)
+        before = snapshot(self.root)
+        token = self.call("preview", id="C-1")["review"]
+        self.call("accept", id="C-1", previous="new", review=token, ok=False)
+        self.assertEqual(snapshot(self.root), before)
+        self.assertFalse((self.root / old).exists())
+        self.call("propose", **dict(ITEM, id="C-2", topic=old), ok=False)
+        self.call("propose", **dict(ITEM, id="C-2", topic=new, text="我习惯先小范围试验。"))
+        token = self.call("preview", id="C-2")["review"]
+        self.call("accept", id="C-2", previous="new", review=token)
+        self.assertEqual(self.rows()["C-2"]["path"], new + "/CL-1-选择.md")
+        self.cli("validate")
+
     def test_review_and_interruption_guards(self):
         self.call("turn", **TURN)
         self.call("propose", **ITEM)

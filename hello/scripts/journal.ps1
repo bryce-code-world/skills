@@ -168,6 +168,18 @@ function Invoke-Transfer {
         $rows[$sid]=[PSCustomObject]($meta+@{id=$sid;original=$key;hash=$hash;path=$rel;status='pending';scope='private';sensitivity='high';at=$now})
     }
 }
+function Get-EntityPath($q,$spec) {
+    $topic=$q.topic
+    if ($q.entity.StartsWith('CL-')) {
+        $paths=$spec.paths.PSObject.Properties.Name
+        if ($topic -cnotmatch '^0[123]-' -or $paths -cnotcontains "$topic/" -or ($paths -cmatch ('^'+[regex]::Escape("$topic/")+'.'))) { Fail 'Invalid topic.' }
+    } else {
+        $folder=if ($q.entity.StartsWith('E-')) {'02-重要事件'} else {'03-重要决策'}
+        if ($topic -cnotmatch "^04-人生经历/$folder/([0-9]{4}|年份待核实)$") { Fail 'Invalid year.' }
+    }
+    $result="$topic/$($q.entity)-$($q.title).md"
+    return $result
+}
 function Invoke-Journal($Values,$Confirmed,$Interrupt) {
     if (!$Values.root -or !$Values.input) { Fail 'Specify --root and --input.' }
     $install=Split-Path $PSScriptRoot -Parent
@@ -275,15 +287,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                     ($s.scope -cne 'context' -and $q.scope -ceq 'context') -or $levels[$s.sensitivity] -gt $levels[$q.sensitivity]) { Fail 'Source or permission mismatch.' }
                 if ($rows.Contains($id) -or $id -cnotmatch '^C-[a-zA-Z0-9_-]+$' -or $q.entity -cnotmatch '^(CL|D|E)-[a-zA-Z0-9_-]+$' -or
                     $q.title -match '[/\\:*?"<>|]' -or $q.title.Length -gt 60) { Fail 'Invalid identifier or title.' }
-                $topic=$q.topic
-                if ($q.entity.StartsWith('CL-')) {
-                    $paths=$spec.paths.PSObject.Properties.Name
-                    if ($topic -cnotmatch '^0[123]-' -or $paths -cnotcontains "$topic/" -or ($paths -cmatch ('^'+[regex]::Escape("$topic/")+'.'))) { Fail 'Invalid topic.' }
-                } else {
-                    $folder=if ($q.entity.StartsWith('E-')) {'02-重要事件'} else {'03-重要决策'}
-                    if ($topic -cnotmatch "^04-人生经历/$folder/([0-9]{4}|年份待核实)$") { Fail 'Invalid year.' }
-                }
-                $path="$topic/$($q.entity)-$($q.title).md"
+                $path=Get-EntityPath $q $spec
                 $prior=$active[$q.entity]
                 if ($prior) {
                     if ($q.previous -cne $prior.id -or $path -cne $prior.path) { Fail 'Stale correction.' }
@@ -305,6 +309,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             'accept' {
                 if ($q.review -cne ((Get-FileVersion (Join-Path $root $ReviewFile))+'-'+$id)) { Fail 'Preview this revision first.' }
                 if (!$r -or !$r.entity -or $r.status -cne 'pending' -or $r.previous -cne $q.previous) { Fail 'Review required.' }
+                if ($r.path -cne (Get-EntityPath $r $spec)) { Fail 'Topic changed. Review a new proposal.' }
                 $prior=$active[$r.entity]
                 if ($prior) {
                     if ($prior.id -cne $q.previous) { Fail 'Stale correction.' }

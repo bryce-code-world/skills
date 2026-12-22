@@ -86,7 +86,7 @@ Candidates go only to a pending area by default. They cannot enter the authorita
 
 To prevent a probe or dropped argument from writing to the wrong personal space, every storage command that changes a profile must receive an explicit authorized `--root`; `HELLO_HOME` is only a fallback for read-only probes.
 
-Implicit discovery in ordinary conversations works only when the host invokes the skill through a per-turn Hook and allows implicit invocation; installing `hello` does not provide background scanning or cross-conversation access. Version 0.8.0 supports [resuming interviews, reviewing individual changes, correcting or withdrawing records, and isolated migration](hello/references/journal.md) for schema 4. Preserve the installation's `.hello/` on upgrade. Existing data is never migrated automatically. See the [storage contract](hello/references/profile-store-contract.md).
+Implicit discovery in ordinary conversations works only when the host invokes the skill through a per-turn Hook and allows implicit invocation; installing `hello` does not provide background scanning or cross-conversation access. Version 0.8.1 supports [resuming interviews, reviewing individual changes, correcting or withdrawing records, and isolated migration](hello/references/journal.md) for schema 4. Preserve the installation's `.hello/` on upgrade. Existing data is never migrated automatically. See the [storage contract](hello/references/profile-store-contract.md).
 
 Example:
 

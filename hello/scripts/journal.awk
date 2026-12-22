@@ -107,14 +107,7 @@ function charCount(v) {
     gsub(/[\200-\277]/,"",v)
     return length(v)
 }
-function propose(  id,s,t,e,p,prev,j,i,n,keys) {
-    need("id entity topic source title previous occurred")
-    id=q["id"]; s=q["source"]; t=q["topic"]; e=q["entity"]
-    if(s !~ /^S-/ || row[s,"status"] !~ /^(active|pending)$/ ||
-       (row[s,"scope"]!="context" && q["scope"]=="context") ||
-       level[row[s,"sensitivity"]]>level[q["sensitivity"]]) error("Invalid source or permission")
-    if(id !~ /^C-/ || e !~ /^(CL|D|E)-[a-zA-Z0-9_-]+$/ ||
-       q["title"] ~ /[\/\\:*?"<>|]/ || charCount(q["title"])>60) error("Invalid ID or title")
+function entityPath(e,t,title,  j) {
     if(e~/^CL-/) {
         if(t!~/^0[123]-/ || !(("paths",t "/") in data)) error("Invalid topic")
         for(j in data) if(index(j,"paths" SUBSEP t "/")==1 && j!="paths" SUBSEP t "/") error("Nonterminal topic")
@@ -122,7 +115,17 @@ function propose(  id,s,t,e,p,prev,j,i,n,keys) {
         if((e~/^E-/ && t!~/^04-人生经历\/02-重要事件\//) || (e~/^D-/ && t!~/^04-人生经历\/03-重要决策\//) ||
            t!~/^04-人生经历\/[^/]+\/([0-9][0-9][0-9][0-9]|年份待核实)$/) error("Invalid event or decision")
     }
-    p=t "/" e "-" q["title"] ".md"; prev=active[e]
+    return t "/" e "-" title ".md"
+}
+function propose(  id,s,t,e,p,prev,i,n,keys) {
+    need("id entity topic source title previous occurred")
+    id=q["id"]; s=q["source"]; t=q["topic"]; e=q["entity"]
+    if(s !~ /^S-/ || row[s,"status"] !~ /^(active|pending)$/ ||
+       (row[s,"scope"]!="context" && q["scope"]=="context") ||
+       level[row[s,"sensitivity"]]>level[q["sensitivity"]]) error("Invalid source or permission")
+    if(id !~ /^C-/ || e !~ /^(CL|D|E)-[a-zA-Z0-9_-]+$/ ||
+       q["title"] ~ /[\/\\:*?"<>|]/ || charCount(q["title"])>60) error("Invalid ID or title")
+    p=entityPath(e,t,q["title"]); prev=active[e]
     if(prev!="") {
         if(q["previous"]!=prev || p!=row[prev,"path"]) error("Stale correction")
     } else if(q["previous"]!="new" || (p in files) || retired[e]) error("Identifier in use")
@@ -242,6 +245,7 @@ BEGIN {
         if(q["review"]!=files[review] "-" id) error("Preview this revision first")
         e=row[id,"entity"]; prior=active[e]; s=row[id,"source"]; p=row[id,"path"]
         if(e=="" || row[id,"status"]!="pending" || row[id,"previous"]!=q["previous"] || row[s,"status"]!~/^(pending|active)$/) error("Review required")
+        if(p!=entityPath(e,row[id,"topic"],row[id,"title"])) error("Topic changed. Review a new proposal.")
         if(prior!=""){
             if(prior!=q["previous"]) error("Stale correction")
             row[prior,"status"]="superseded"; invalid[e]=1; invalidCount++

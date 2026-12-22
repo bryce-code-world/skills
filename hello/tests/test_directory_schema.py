@@ -29,6 +29,16 @@ def design_paths():
 
 
 class SchemaTest(unittest.TestCase):
+    def test_cognitive_patterns(self):
+        paths = json.loads((SKILL / "assets/directory-schema.json").read_bytes())["paths"]
+        prefix = "02-心理世界/06-认知与思维模式/"
+        self.assertEqual({p[len(prefix):] for p in paths if p.startswith(prefix)}, {
+            "", "01-思考方式/", "02-学习方式/", "03-信息判断/", "04-决策模式/",
+            "05-风险偏好/", "06-AI协作偏好/",
+        })
+        self.assertFalse(any(p.startswith("02-心理世界/06-思维与决策/") for p in paths))
+        self.assertIn("03-精神世界/03-价值观/03-价值冲突与取舍/", paths)
+
     def test_structure(self):
         schema = json.loads((SKILL / "assets/directory-schema.json").read_bytes())
         paths = schema["paths"]
