@@ -83,6 +83,7 @@ function Parse-Arguments([string[]]$Items) {
 function Validate-CommandArguments([string]$Name,[System.Collections.IDictionary]$Values,[System.Collections.IDictionary]$Flags) {
     $allowed = @{
         'resolve-root' = @('root')
+        'journal' = @('root','input','target')
         'init' = @('root')
         'bind' = @('root')
         'validate' = @('root')
@@ -111,7 +112,7 @@ function Validate-CommandArguments([string]$Name,[System.Collections.IDictionary
     if($Flags['confirmed'] -and @('resolve-root','validate','status','diff','target-validate') -ccontains $Name) {
         Fail "Option --confirmed is not valid for $Name."
     }
-    if($Flags['simulate-failure'] -and @('apply','record-turn','migrate-apply','switch-layout') -cnotcontains $Name) {
+    if($Flags['simulate-failure'] -and @('journal','apply','record-turn','migrate-apply','switch-layout') -cnotcontains $Name) {
         Fail "Option --simulate-failure is not valid for $Name."
     }
 }
@@ -1889,11 +1890,17 @@ function Invoke-SelfTest {
 }
 
 try {
-    if([string]::IsNullOrWhiteSpace($Command)){Fail 'Command is required.'};$allowed=@('resolve-root','init','bind','validate','status','configure','record-disclosure','diff','stage','apply','record-turn','withdraw','resolve-candidate','recover','target-validate','migrate-plan','migrate-apply','rebuild-index','switch-layout','rollback-layout','self-test');if($allowed-cnotcontains$Command){Fail ('Unknown command: '+$Command)}
+    if([string]::IsNullOrWhiteSpace($Command)){Fail 'Command is required.'};$allowed=@('journal','resolve-root','init','bind','validate','status','configure','record-disclosure','diff','stage','apply','record-turn','withdraw','resolve-candidate','recover','target-validate','migrate-plan','migrate-apply','rebuild-index','switch-layout','rollback-layout','self-test');if($allowed-cnotcontains$Command){Fail ('Unknown command: '+$Command)}
     if($Command-ceq'self-test'){
         if($null -ne $Remaining -and $Remaining.Count -gt 0){Fail "Unexpected argument: $($Remaining[0])"}
         Write-Json (Invoke-SelfTest);exit 0
     };$parsed=Parse-Arguments $Remaining;$values=$parsed.values;$confirmed=[bool]$parsed.flags.confirmed;$simulateFailure=[bool]$parsed.flags['simulate-failure'];Validate-CommandArguments $Command $values $parsed.flags
+    if ($Command -ceq 'journal') {
+        . (Join-Path $PSScriptRoot 'layout4.ps1')
+        . (Join-Path $PSScriptRoot 'journal.ps1')
+        Write-Json (Invoke-Journal $values $confirmed $simulateFailure)
+        exit 0
+    }
     if (@('init','bind','resolve-root','validate','status','rebuild-index') -ccontains $Command) {
         $probe = if ($values.ContainsKey('root')) { $values['root'] } elseif ($values.ContainsKey('target')) { $values['target'] } else { $env:HELLO_HOME }
         $bound = !$values.ContainsKey('root') -and !$values.ContainsKey('target') -and [IO.Directory]::Exists((Join-Path $PSScriptRoot '../.hello'))

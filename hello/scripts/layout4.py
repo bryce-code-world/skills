@@ -85,6 +85,7 @@ def binding():
 def metadata(root, cfg):
     for part in (root / "09-档案管理", root / ADMIN, root / MANIFEST, root / STATE):
         safe(part)
+    check(not (root / ADMIN / "事务/pending").exists(), "Interrupted journal; recover first.")
     manifest = read_json(root / MANIFEST)
     check(manifest.get("schema_version") == 4, f"Unsupported version: {MANIFEST}")
     ids = identity(manifest, MANIFEST)

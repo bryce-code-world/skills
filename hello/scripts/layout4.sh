@@ -54,7 +54,7 @@ v4_init() {
 
 v4_inventory() {
   idx=$admin/索引/files.json
-  (cd "$ROOT" && find . -path './.hello-lock' -prune -o ! -name . -print) > "$work/list" || fail 'Cannot walk profile.'
+  (cd "$ROOT" && find . \( -path './.hello-lock' -o -path './09-档案管理/04-资料包管理/事务/pending' \) -prune -o ! -name . -print) > "$work/list" || fail 'Cannot walk profile.'
   : > "$work/paths"; : > "$work/hashes"
   while IFS= read -r line; do
     case $line in ./*) rel=${line#./} ;; *) fail 'Unsupported filename.' ;; esac
@@ -143,6 +143,10 @@ EOF
   esac
   if [ "$COMMAND" = init ] && [ -z "$bound" ]; then v4_init; fi
   if [ "$COMMAND" = rebuild-index ] && [ -z "$bound" ]; then fail 'Bind the package first.'; fi
+  if [ "$COMMAND" = journal ]; then
+    [ -n "$bound" ] || fail 'Bind first.'
+    v4_lock
+  elif [ -e "$admin/事务/pending" ]; then fail 'Interrupted journal; recover first.'; fi
   v4_get "$admin/manifest.json" 'schema_version package_id subject_id'
   { read -r version; read -r pkg; read -r subid; } <<EOF
 $values
@@ -156,6 +160,7 @@ $values
 EOF
   [ "$version:$p:$s" = "4:$pkg:$subid" ] && is_positive_decimal "$pv" && is_positive_decimal "$cv" || fail 'Invalid state.json'
   case "$capture" in prompt|explicit|auto-stage) ;; *) fail 'Invalid state.json capture mode.' ;; esac
+  if [ "$COMMAND" = journal ]; then journal_run; return; fi
   if [ -n "$work" ]; then
     if [ "$COMMAND" = rebuild-index ]; then v4_lock; fi
     if [ -z "$write_lock" ] && [ -e "$ROOT/.hello-lock" ]; then fail 'Profile space is busy.'; fi

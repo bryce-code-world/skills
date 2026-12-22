@@ -1,0 +1,270 @@
+# Used with layout4.awk. All payloads are plain data, never evaluated as code.
+function quote(v,  s,i,c) {
+    s="\""
+    for(i=1;i<=length(v);i++){
+        c=substr(v,i,1)
+        if(c=="\"" || c=="\\") s=s "\\"
+        s=s c
+    }
+    return s "\""
+}
+function need(fields,  names,i,n) {
+    n=split(fields,names," ")
+    for(i=1;i<=n;i++) if(q[names[i]] !~ /[^[:space:]]/ || names[i] in num) error("Invalid " names[i])
+}
+function remember(id,  i) {
+    if(id !~ /^(C|S)-[a-zA-Z0-9_-]+$/ || (tolower(id) in used)) error("Invalid or duplicate ID")
+    used[tolower(id)]=1; ids[++count]=id; row[id,"id"]=id
+}
+function record(id,  j,key,out,sep) {
+    if(id=="") return "null"
+    out="{"
+    for(j=1;j<=nf;j++) {
+        key=fields[j]
+        if((id,key) in row && row[id,key]!="") {
+            out=out sep quote(key) ":" quote(row[id,key])
+            sep=","
+        }
+    }
+    return out "}"
+}
+function result(extra) {
+    print "{\"ok\":true,\"command\":\"journal\",\"op\":" quote(op) ",\"profile_version\":" pv ",\"progress_version\":" cv extra "}"
+    exit
+}
+function pathOK(rel) {
+    return rel!~ /(^\/|[:\\"[:cntrl:]]|(^|\/)\.\.?(\/|$)|[. ](\/|$))/
+}
+function change(rel,text,  dest) {
+    if(!pathOK(rel)) error("Unsafe path")
+    dest=stage "/" ++seq
+    print text > dest; close(dest)
+    print rel >> changes; close(changes)
+}
+function view(rel,body,  p,line,head) {
+    p=root "/" rel
+    while((getline line < p)>0 && line!="<!-- hello:journal -->") head=head line "\n"
+    close(p)
+    sub(/\n+$/,"",head)
+    change(rel,head "\n\n<!-- hello:journal -->\n" body)
+}
+function legacy(id,p,  line,key,v) {
+    if(p !~ /\.md$/) return
+    if((getline line < p)>0 && line ~ /^---\r?$/){
+        while((getline line < p)>0 && line !~ /^---\r?$/) {
+            sub(/\r$/,"",line); sub(/^- /,"",line)
+            if(line !~ /^[a-z_]+: *[^[:cntrl:]]+$/) continue
+            key=line; sub(/:.*/,"",key); v=line; sub(/^[^:]+: */,"",v)
+            if(key~/^((claim|decision|event|source|draft)_)?id$/) row[id,"legacy_id"]=v
+            if(key=="status") row[id,"legacy_status"]=v
+            if(key~/^source_refs?$/) row[id,"legacy_source"]=v
+            if(key~/^allowed_uses?$/) row[id,"legacy_scope"]=v
+            if(key=="sensitivity") row[id,"legacy_sensitivity"]=v
+        }
+    }
+    close(p)
+}
+function migrate(  key,p,sep,map,rel,j,x,id,h,base,n,v) {
+    map="{"; destinations="{"
+    while((getline v < inventory)>0) {
+        key=substr(v,66); h=substr(v,1,64)
+        if(!pathOK(key)) error("Unsafe legacy path")
+        orig[++n]=key; digest[key]=h
+        base=key; sub(/^.*\//,"",base)
+        target[key]=archive "S-legacy-" n "/" base
+        destinations=destinations sep quote(key) ":" quote(target[key])
+        map=map sep quote(key) ":" quote(h); sep=","
+        if(op!="plan" && q["mapping",key]!=h) error("Legacy data changed")
+    }
+    close(inventory)
+    if(op=="plan") result(",\"mapping\":" map "},\"destinations\":" destinations "}")
+    if(n!=mapped || !n) error("Review migration plan first")
+    if(op=="rollback") {
+        if(pv!=2 || n!=count) error("Rollback conflict")
+        for(j=1;j<=count;j++) {
+            id=ids[j]; key=row[id,"original"]
+            if(!(key in digest) || digest[key]!=row[id,"hash"]) error("Source mismatch")
+            print row[id,"path"] "\t" digest[key] >> deletes; close(deletes)
+            delete ids[j]
+        }
+        count=0
+        return
+    }
+    if(pv!=1 || count) error("Use a new isolated profile")
+    for(j=1;j<=n;j++) {
+        key=orig[j]; id="S-legacy-" j
+        remember(id)
+        rel=target[key]
+        row[id,"original"]=key; row[id,"path"]=rel; row[id,"at"]=now
+        row[id,"hash"]=digest[key]; row[id,"scope"]="private"
+        row[id,"sensitivity"]="high"; row[id,"status"]="pending"
+        legacy(id,old "/" key)
+        print rel "\t" digest[key] "\t" key >> copies; close(copies)
+    }
+}
+function charCount(v) {
+    # In the C locale count only UTF-8 leading bytes.
+    gsub(/[\200-\277]/,"",v)
+    return length(v)
+}
+function propose(  id,s,t,e,p,prev,j,i,n,keys) {
+    need("id entity topic source title previous occurred")
+    id=q["id"]; s=q["source"]; t=q["topic"]; e=q["entity"]
+    if(s !~ /^S-/ || row[s,"status"] !~ /^(active|pending)$/ ||
+       (row[s,"scope"]!="context" && q["scope"]=="context") ||
+       level[row[s,"sensitivity"]]>level[q["sensitivity"]]) error("Invalid source or permission")
+    if(id !~ /^C-/ || e !~ /^(CL|D|E)-[a-zA-Z0-9_-]+$/ ||
+       q["title"] ~ /[\/\\:*?"<>|]/ || charCount(q["title"])>60) error("Invalid ID or title")
+    if(e~/^CL-/) {
+        if(t!~/^0[123]-/ || !(("paths",t "/") in data)) error("Invalid topic")
+        for(j in data) if(index(j,"paths" SUBSEP t "/")==1 && j!="paths" SUBSEP t "/") error("Nonterminal topic")
+    } else {
+        if((e~/^E-/ && t!~/^04-人生经历\/02-重要事件\//) || (e~/^D-/ && t!~/^04-人生经历\/03-重要决策\//) ||
+           t!~/^04-人生经历\/[^/]+\/([0-9][0-9][0-9][0-9]|年份待核实)$/) error("Invalid event or decision")
+    }
+    p=t "/" e "-" q["title"] ".md"; prev=active[e]
+    if(prev!="") {
+        if(q["previous"]!=prev || p!=row[prev,"path"]) error("Stale correction")
+    } else if(q["previous"]!="new" || (p in files) || retired[e]) error("Identifier in use")
+    remember(id)
+    row[id,"path"]=p; row[id,"status"]="pending"; row[id,"at"]=now
+    n=split("id entity topic source title previous occurred scope sensitivity text",keys," ")
+    for(i=1;i<=n;i++) row[id,keys[i]]=q[keys[i]]
+}
+function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,dirty,info) {
+    all="{"
+    for(i=1;i<=count;i++) {
+        x=ids[i]
+        all=all sep quote(x) ":" record(x); sep=","
+        line="- " x " · " row[x,"path"] "\n"
+        if(row[x,"status"]=="pending") inbox=inbox line
+        if(x~/^S-/) sources=sources "- " x " · " row[x,"path"] " · " row[x,"status"] " · " row[x,"scope"] "\n"
+        if(row[x,"status"]=="accepted") {
+            if(row[x,"entity"]~/^CL-/) overview=overview line
+            else timeline=timeline line
+        }
+    }
+    if(invalidCount) for(path in files) if(path~/^08-应用成果\/.+\/说明\.md$/) {
+        body=""; dirty=0; l=root "/" path
+        while((getline line < l)>0) {
+            for(k in invalid) if(line ~ ("(^|[^a-zA-Z0-9_-])" k "([^a-zA-Z0-9_-]|$)")) dirty=1
+            body=body line "\n"
+        }
+        close(l)
+        if(dirty) change(path,"# 已失效 · " now "\n" body)
+    }
+    view(inboxFile,inbox); view(sourceFile,sources)
+    view("个人全景档案.md",overview); view("人生时间线.md",timeline)
+    change(review,all "}")
+    l=root "/" logFile; body=""
+    while((getline line < l)>0) body=body line "\n"
+    close(l)
+    pv++
+    change(logFile,body "\n- " now " · v" pv " · " op " " id " " reason)
+    info="{\"schema_version\":4,\"package_id\":" quote(pkg) ",\"subject_id\":" quote(subid) ",\"capture_mode\":" quote(capture)
+    change(state,info ",\"profile_version\":" pv ",\"progress_version\":" cv ",\"question\":" quote(question) "}")
+    result(extra)
+}
+BEGIN {
+    review="09-档案管理/02-审核与核实/候选处置索引.json"
+    inboxFile="09-档案管理/02-审核与核实/待确认信息.md"
+    progressFile="09-档案管理/01-访谈与回访/访谈进度.md"
+    sourceFile="09-档案管理/03-来源与权限/资料索引.md"
+    logFile="09-档案管理/03-来源与权限/档案更新日志.md"
+    state="09-档案管理/04-资料包管理/state.json"
+    changes=work "/changes"; inventory=work "/inventory"
+    copies=work "/copies"; deletes=work "/deletes"
+    load(request)
+    for(k in data) { q[k]=data[k]; if(index(k,"mapping" SUBSEP)==1) mapped++ }
+    for(k in numeric) num[k]=1
+    op=q["op"]; id=q["id"]
+    load(root "/" state); question=data["question"]
+    load(root "/" review)
+    nf=split("id path at status sensitivity scope entity source topic title text previous occurred confirmed reason question original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity",fields," ")
+    for(i=1;i<=nkeys;i++) {
+        k=keys[i]
+        if(split(k,part,SUBSEP)==1) remember(k)
+        else row[k]=data[k]
+    }
+    for(i=1;i<=count;i++){
+        x=ids[i]; e=row[x,"entity"]
+        if(row[x,"id"]!=x) error("Invalid record")
+        if(row[x,"status"]=="accepted") active[e]=x
+        if(row[x,"status"]=="withdrawn") retired[e]=1
+        if(row[x,"status"]=="pending"){ pendingList=pendingList comma quote(x); comma="," }
+    }
+    while((getline l < hashes)>0) files[substr(l,66)]=substr(l,1,64)
+    close(hashes)
+    if(op=="resume") result(",\"pending\":[" pendingList "],\"question\":" quote(question))
+    if(op=="preview") {
+        if(row[id,"status"]!="pending") error("Not pending")
+        result(",\"review\":" quote(files[review] "-" id) ",\"before\":" record(active[row[id,"entity"]]) ",\"after\":" record(id))
+    }
+    if(op=="context") {
+        x=active[id]; s=row[x,"source"]
+        if(x=="" || row[x,"scope"]!="context" || row[s,"status"]!="active") error("Not authorized")
+        result(",\"text\":" quote(row[x,"text"]) ",\"source\":" quote(s))
+    }
+    load(schema)
+    level["low"]=1; level["medium"]=2; level["high"]=3
+    if(op=="turn" || op=="propose") {
+        need("text scope sensitivity")
+        if(q["scope"]!~/^(private|context)$/ || !(q["sensitivity"] in level)) error("Invalid permission")
+    }
+    if(op=="turn") {
+        need("session turn question")
+        if(q["session"]!~/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9]+$/ || q["turn"]!~/^T-[0-9]+$/) error("Invalid turn")
+        id="S-" q["session"] "-" q["turn"]
+        extra=",\"source\":" quote(id)
+        split("text scope sensitivity question",props," ")
+        if(tolower(id) in used) {
+            for(i in props) if(("x" row[id,props[i]])!=("x" q[props[i]])) error("Turn conflict")
+            result(extra)
+        }
+    }
+    if(op!="plan" && (q["version"]!=pv || q["progress"]!=cv)) error("Version conflict")
+    if(op=="turn") {
+        p="06-访谈记录/" substr(q["session"],1,4) "/" q["session"] "/" q["turn"] ".md"
+        if(p in files) error("Turn exists")
+        remember(id)
+        for(i in props) row[id,props[i]]=q[props[i]]
+        row[id,"at"]=now; row[id,"status"]="active"; row[id,"path"]=p
+        change(p,"# " id "\n\n" q["text"])
+        question=q["question"]; cv++
+        view(progressFile,"版本 " cv " · " id "\n下一问 " question)
+    } else if(op=="propose") propose()
+    else if(op~/^(plan|import|rollback)$/) migrate()
+    else if(op=="skip" || op=="reject") {
+        if(row[id,"status"]!="pending") error("Not pending")
+        if(op=="skip") result("")
+        need("reason"); reason=q["reason"]; row[id,"reason"]=reason; row[id,"status"]="rejected"
+    } else if(op=="accept") {
+        if(q["review"]!=files[review] "-" id) error("Preview this revision first")
+        e=row[id,"entity"]; prior=active[e]; s=row[id,"source"]; p=row[id,"path"]
+        if(e=="" || row[id,"status"]!="pending" || row[id,"previous"]!=q["previous"] || row[s,"status"]!~/^(pending|active)$/) error("Review required")
+        if(prior!=""){
+            if(prior!=q["previous"]) error("Stale correction")
+            row[prior,"status"]="superseded"; invalid[e]=1; invalidCount++
+        } else if(q["previous"]!="new" || (p in files)) error("Entity conflict")
+        row[s,"status"]="active"; row[id,"status"]="accepted"; row[id,"confirmed"]=now
+        body="# " e " " row[id,"title"] "\n\n" row[id,"text"] "\n\n" row[id,"topic"] " · " row[id,"occurred"] " · " s " · " id
+        change(p,body "\n讲述 " row[s,"at"] " · 确认 " now " · " row[id,"sensitivity"] " · " row[id,"scope"])
+    } else if(op=="withdraw") {
+        need("id reason"); reason=q["reason"]
+        if(id~/^S-/ && row[id,"status"]~/^(active|pending)$/) {
+            row[id,"status"]="withdrawn"; row[id,"reason"]=reason; invalid[id]=1; invalidCount++
+        } else if(!active[id]) error("Unknown active record")
+        for(i=1;i<=count;i++){
+            x=ids[i]; e=row[x,"entity"]
+            if(!e || (e!=id && row[x,"source"]!=id)) continue
+            if(row[x,"status"]=="accepted") {
+                invalid[e]=1; invalidCount++
+                change(row[x,"path"],"# " e " 已撤回 · " now)
+            }
+            if(row[x,"status"]~/^(accepted|pending)$/) row[x,"status"]="withdrawn"
+        }
+        cv++; question=""
+        view(progressFile,"版本 " cv " · 请重新确认下一问")
+    } else error("Unknown operation")
+    save()
+}

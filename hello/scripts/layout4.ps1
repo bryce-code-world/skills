@@ -50,6 +50,7 @@ function Test-LayoutInventory($Root, $Spec, $Rebuild) {
         foreach ($path in [IO.Directory]::EnumerateFileSystemEntries($queue.Dequeue())) {
             Assert-LocalPath $path
             $rel = $path.Substring($Root.Length + 1).Replace('\','/')
+            if ($Rebuild -and $script:JournalPublishing -and $rel -ceq '09-档案管理/04-资料包管理/事务/pending') { continue }
             if ($rel -ceq '.hello-lock') { continue }
             if ($rel -ceq $indexName -and [IO.File]::Exists($path)) { continue }
             $isDir = [IO.Directory]::Exists($path)
@@ -160,6 +161,7 @@ function Invoke-Layout4($Command,$Values,$Confirmed) {
         Assert-LocalPath (Join-Path $root '09-档案管理')
         $admin = Join-Path $root '09-档案管理/04-资料包管理'
         Assert-LocalPath $admin
+        if (Test-Path -LiteralPath (Join-Path $admin '事务/pending')) { Fail 'Interrupted journal; recover first.' }
         $manifest = Read-LayoutJson (Join-Path $admin 'manifest.json')
         if ($manifest.schema_version -ne 4) { Fail 'Invalid manifest.json version.' }
         foreach ($key in 'package_id','subject_id') {

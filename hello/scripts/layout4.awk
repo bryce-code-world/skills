@@ -89,7 +89,8 @@ function layout(   i,j,p,s,m,count,parts,x,terminal) {
     if (total<9) error("Incomplete directory schema")
 }
 BEGIN {
-    if (mode=="templates" || mode=="paths") {
+    if (mode=="journal") { }
+    else if (mode=="templates" || mode=="paths") {
         layout()
         if (mode=="templates") exit
     } else {

@@ -131,13 +131,14 @@ while [ "$#" -gt 0 ]; do
 done
 
 case $COMMAND in
-  resolve-root|init|bind|validate|status|configure|record-disclosure|diff|stage|apply|withdraw|resolve-candidate|record-turn|recover|self-test|target-validate|migrate-plan|migrate-apply|rebuild-index|switch-layout|rollback-layout) ;;
+  journal|resolve-root|init|bind|validate|status|configure|record-disclosure|diff|stage|apply|withdraw|resolve-candidate|record-turn|recover|self-test|target-validate|migrate-plan|migrate-apply|rebuild-index|switch-layout|rollback-layout) ;;
   *) fail "Unknown command: $COMMAND" ;;
 esac
 
 validate_command_arguments() {
   for option in $OPTION_NAMES; do
     case "$COMMAND:$option" in
+      journal:root|journal:input|journal:target|journal:confirmed|journal:simulate-failure) ;;
       resolve-root:root|init:root|bind:root|validate:root|status:root) ;;
       configure:root|configure:capture-mode|configure:next-review-at|configure:review-stage) ;;
       record-disclosure:root|record-disclosure:capture-mode) ;;
@@ -163,11 +164,11 @@ validate_command_arguments() {
       [ "$CONFIRMED" = false ] || fail "Option --confirmed is not valid for $COMMAND." ;;
   esac
   case $COMMAND in
-    apply|record-turn|migrate-apply|switch-layout) ;;
+    journal|apply|record-turn|migrate-apply|switch-layout) ;;
     *) [ "$SIMULATE_FAILURE" = false ] || fail "Option --simulate-failure is not valid for $COMMAND." ;;
   esac
   case $COMMAND in
-    init|bind|configure|record-disclosure|stage|apply|record-turn|withdraw|resolve-candidate|recover|migrate-apply|rebuild-index|switch-layout|rollback-layout)
+    journal|init|bind|configure|record-disclosure|stage|apply|record-turn|withdraw|resolve-candidate|recover|migrate-apply|rebuild-index|switch-layout|rollback-layout)
       [ "$ROOT_ARG_SET" = true ] || fail 'Mutating commands require an explicit --root.' ;;
   esac
   if [ "$COMMAND" = migrate-plan ] && [ "$CONFIRMED" = true ] && [ "$ROOT_ARG_SET" != true ]; then
@@ -2825,6 +2826,11 @@ if [ "$COMMAND" = self-test ]; then
 fi
 
 case $COMMAND in
+  journal)
+    . "$SCRIPT_DIR/layout4.sh"
+    . "$SCRIPT_DIR/journal.sh"
+    v4_run
+    exit 0 ;;
   init|bind|resolve-root|status|validate|rebuild-index)
     probe=$ROOT_ARG
     if [ "$ROOT_ARG_SET" = false ]; then probe=${HELLO_HOME-}; fi

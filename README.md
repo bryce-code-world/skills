@@ -96,7 +96,7 @@ https://github.com/bryce-code-world/skills/tree/main/ai-multi-media-kit
 
 为防止探针或参数丢失误写个人资料，所有会改变资料空间的存储命令都必须显式传入已授权的 `--root`；`HELLO_HOME` 仅作为只读探针的回退。
 
-普通会话中的隐式发现只有在宿主按每轮消息调用 Hook 且允许隐式调用时才可发生；安装 `hello` 本身不提供后台扫描或跨会话读取。0.7.0 新建 schema 4，支持目录绑定、状态查询、完整校验和文件索引重建。访谈写入仍限既有协议。升级时保留安装目录的 `.hello/`，已有资料不自动迁移。详见[存储协议](hello/references/profile-store-contract.md)。
+普通会话中的隐式发现只有在宿主按每轮消息调用 Hook 且允许隐式调用时才可发生；安装 `hello` 本身不提供后台扫描或跨会话读取。0.8.0 支持 schema 4 [访谈续接、逐条确认、更正撤回及旧包隔离迁移](hello/references/journal.md)。升级时保留安装目录的 `.hello/`，已有资料不自动迁移。详见[存储协议](hello/references/profile-store-contract.md)。
 
 使用示例：
 

@@ -3347,6 +3347,12 @@ def build_parser() -> argparse.ArgumentParser:
     def root_argument(item: argparse.ArgumentParser) -> None:
         item.add_argument("--root")
 
+    item = sub.add_parser("journal")
+    item.add_argument("--root", required=True)
+    item.add_argument("--input", required=True)
+    item.add_argument("--target")
+    item.add_argument("--confirmed", action="store_true")
+    item.add_argument("--simulate-failure", action="store_true")
     root_argument(sub.add_parser("resolve-root"))
     for name in ("init", "bind"):
         item = sub.add_parser(name)
@@ -3454,6 +3460,15 @@ def main(argv: Iterable[str] | None = None) -> int:
         emit({"ok": False, "command": command_hint, "error": str(exc)})
         return 2
     try:
+        if args.command == "journal":
+            # Use the platform's native transaction engine without a shell command string.
+            if os.name == "nt":
+                exe = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                cmd = [str(exe), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                       str(Path(__file__).with_suffix(".ps1"))]
+            else:
+                cmd = ["/bin/sh", str(Path(__file__).with_suffix(".sh"))]
+            return subprocess.run(cmd + raw_argv).returncode
         if args.command == "self-test":
             emit(self_test())
             return 0
