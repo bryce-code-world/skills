@@ -4,15 +4,32 @@
 
 三个适配器必须遵守同一行为契约：Windows PowerShell 5.1+ 使用 `scripts/profile_store.ps1`，POSIX 系统使用 `scripts/profile_store.sh`，后备使用 Python 3.8+ 的 `scripts/profile_store.py`。PowerShell 和 Shell 不得调用 Python 或 Node.js。
 
-根目录按 `--root <path>`、`HELLO_HOME` 的顺序解析；两者都没有时失败。`--root` 一旦显式出现，空字符串或全空白值即为参数错误并应失败关闭，不得回退到 `HELLO_HOME`。为避免探针或包装器漏掉参数后误写资料，所有会改变资料空间的命令必须显式传入准确的 `--root`；只有只读探针可以在完全省略 `--root` 时使用 `HELLO_HOME`。测试和审查一律使用明确的隔离临时根，不依赖环境变量。所有文本使用 UTF-8，路径必须支持中文和空格。三套适配器的正式运行语义统一面向目标 schema 3；旧 schema 2 只由迁移入口读取，目标布局的 marker、迁移、索引和切换语义以 [target-protocol.md](target-protocol.md) 为准。
+### 0.7.0 新建与绑定（schema 4）
+
+安装目录的 `.hello/config.json` 记录 `config_version=1`、绝对路径 `profile_root`、`package_id` 和 `subject_id`。首次使用先展示路径、范围并取得本人确认。命令中的 `--confirmed` 不能代替授权。所有写操作必须显式提供非空 `--root`。仅绑定的读取可省略路径。权限不足或锁冲突时停止，不自动换目录。
+
+| 操作 | 行为 |
+| --- | --- |
+| `init --root <path> --confirmed` | 未绑定时仅在空目录或新目录创建资料包。重复调用核对原包，不覆盖。已有未绑定包用 bind |
+| `bind --root <path> --confirmed` | 新设备先经本人确认资料包。已有绑定只允许同一资料包、同一主体换路径。完整校验成功后原子替换配置 |
+| `status`、`resolve-root` | 只读本机配置、清单和状态，核对编号和版本。不代表完整性检查通过 |
+| `validate` | 核对目录、必需文件、文本编码、管理数据和文件摘要。错误包含对应路径 |
+| `rebuild-index --root <path> --confirmed` | 核对身份、路径和结构后按现有文件重建索引。先查明差异，禁止用重建掩盖损坏 |
+
+[目录定义](../assets/directory-schema.json)列出标准路径、职责、扩展范围与动态后缀。新增分类先取得本人确认，在定义中登记并同步验证，再创建实际目录。模板按定义生成四份入口、九个一级目录和必要管理文件，内容分类按需创建。包内清单、状态和相对路径文件索引分别位于 `09-档案管理/04-资料包管理/` 的 `manifest.json`、`state.json`、`索引/files.json`。索引只用于变更检测，不证明资料真实，也不保存正文。普通 Markdown 使用 UTF-8、LF。机器文件使用 UTF-8 原文、非负整数及对象，避免在路径中使用控制符、双引号或反斜杠。
+
+升级时只覆盖分发文件，保留本机 `.hello/`。重装前另行保留配置或重装后重新绑定。关联只切换路径，不复制、删除或迁移数据。失败后保留原配置，遇到未完成的初始化先检查现场，不能在非空目录强行重试。
+
+### 旧版协议
+
+以下命令与规则适用于原有资料包。schema 3 继续使用 [target-protocol.md](target-protocol.md)，schema 1/2 仅作迁移输入。旧版只读探针可在没有绑定且无显式目录时使用 `HELLO_HOME`。不得将旧版访谈、候选、事务或迁移命令用于 schema 4。
 
 状态文件和事务标记的键名按大小写不敏感规则判重；因此保留未知键时，只有不与保留键或其他未知键形成大小写变体的键才会被保留。这样可避免 PowerShell、Python 和 POSIX 适配器对同一份状态产生不同解释。
 
-## 二、命令
+## 二、旧版命令
 
 ```text
 resolve-root [--root <path>]
-init --confirmed --root <path>
 validate [--root <path>]
 status [--root <path>]
 configure [--capture-mode auto-stage|prompt|explicit] [--next-review-at <ISO-8601|none>] [--review-stage baseline|first-review|stable] --confirmed --root <path>
@@ -37,7 +54,7 @@ self-test
 
 目标命令只接受 `layout=target-draft|target`；草稿可使用 `schema_version=target-draft-0.1`，正式包必须使用 `schema_version=3`。兼容命令发现目标 marker 时必须转入目标分支或明确失败，不能按 schema 2 猜测写入。目标实体的状态仍由条目自身保存；迁移切换只改变活动布局，不把 `draft` 自动改成 `confirmed`。`migrate-plan` 默认只读；只有明确带 `--confirmed` 的创建便捷调用才允许为不存在的目标建立草稿骨架。
 
-`init`、`configure`、`record-disclosure`、`stage`、`apply`、`record-turn`、`withdraw`、`recover` 都要求 `--confirmed`。它只防误调用，不能替代用户授权。适配器无法知道宿主是否真的向用户展示了策略或披露是否已过期；但在非 `explicit` 模式，`stage` 会拒绝缺少合法 ISO 8601 UTC `last_capture_disclosed_at` 或 `last_capture_disclosed_mode` 不匹配当前 `capture_mode` 的状态，`explicit` 模式不要求披露回执。隐式发现的披露闸门仍由 `hello`/宿主流程负责，未完成披露时不得调用 `stage`，不能把命令护栏误当成知情证明。`--simulate-failure` 仅供三套适配器的隔离故障注入和 `self-test` 使用：在 `apply` 或 `record-turn` 写完状态后故意失败并验证回滚，生产流程不得传入。
+整个协议中的 `init`、`bind`、`configure`、`record-disclosure`、`stage`、`apply`、`record-turn`、`withdraw`、`recover` 都要求 `--confirmed`。它只防误调用，不能替代用户授权。适配器无法知道宿主是否真的向用户展示了策略或披露是否已过期；但在非 `explicit` 模式，`stage` 会拒绝缺少合法 ISO 8601 UTC `last_capture_disclosed_at` 或 `last_capture_disclosed_mode` 不匹配当前 `capture_mode` 的状态，`explicit` 模式不要求披露回执。隐式发现的披露闸门仍由 `hello`/宿主流程负责，未完成披露时不得调用 `stage`，不能把命令护栏误当成知情证明。`--simulate-failure` 仅供三套适配器的隔离故障注入和 `self-test` 使用：在 `apply` 或 `record-turn` 写完状态后故意失败并验证回滚，生产流程不得传入。
 
 命令行采用严格长选项语法：选项名必须完整匹配（不接受缩写），值必须作为紧随其后的独立参数，值选项和 `--confirmed` 不得重复；`--name=value`、裸 `--` 和未知选项均失败。`--expected-version` 与 `--expected-progress-version` 只接受规范正十进制整数 `[1-9][0-9]*`，不接受 `0`、前导零或带符号形式。Windows PowerShell 可能在脚本收到参数前拦截裸 `--` 并输出宿主错误；调用方应避免传入该终止符，若需验证失败 JSON，应通过能把参数原样传入脚本的包装器执行。
 

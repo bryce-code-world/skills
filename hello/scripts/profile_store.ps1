@@ -84,6 +84,7 @@ function Validate-CommandArguments([string]$Name,[System.Collections.IDictionary
     $allowed = @{
         'resolve-root' = @('root')
         'init' = @('root')
+        'bind' = @('root')
         'validate' = @('root')
         'status' = @('root')
         'configure' = @('root','capture-mode','next-review-at','review-stage')
@@ -1888,11 +1889,20 @@ function Invoke-SelfTest {
 }
 
 try {
-    if([string]::IsNullOrWhiteSpace($Command)){Fail 'Command is required.'};$allowed=@('resolve-root','init','validate','status','configure','record-disclosure','diff','stage','apply','record-turn','withdraw','resolve-candidate','recover','target-validate','migrate-plan','migrate-apply','rebuild-index','switch-layout','rollback-layout','self-test');if($allowed-cnotcontains$Command){Fail ('Unknown command: '+$Command)}
+    if([string]::IsNullOrWhiteSpace($Command)){Fail 'Command is required.'};$allowed=@('resolve-root','init','bind','validate','status','configure','record-disclosure','diff','stage','apply','record-turn','withdraw','resolve-candidate','recover','target-validate','migrate-plan','migrate-apply','rebuild-index','switch-layout','rollback-layout','self-test');if($allowed-cnotcontains$Command){Fail ('Unknown command: '+$Command)}
     if($Command-ceq'self-test'){
         if($null -ne $Remaining -and $Remaining.Count -gt 0){Fail "Unexpected argument: $($Remaining[0])"}
         Write-Json (Invoke-SelfTest);exit 0
     };$parsed=Parse-Arguments $Remaining;$values=$parsed.values;$confirmed=[bool]$parsed.flags.confirmed;$simulateFailure=[bool]$parsed.flags['simulate-failure'];Validate-CommandArguments $Command $values $parsed.flags
+    if (@('init','bind','resolve-root','validate','status','rebuild-index') -ccontains $Command) {
+        $probe = if ($values.ContainsKey('root')) { $values['root'] } elseif ($values.ContainsKey('target')) { $values['target'] } else { $env:HELLO_HOME }
+        $bound = !$values.ContainsKey('root') -and !$values.ContainsKey('target') -and [IO.Directory]::Exists((Join-Path $PSScriptRoot '../.hello'))
+        if ($Command -in @('init','bind') -or $bound -or ($probe -and [IO.Directory]::Exists((Join-Path $probe '09-档案管理')))) {
+            . (Join-Path $PSScriptRoot 'layout4.ps1')
+            Write-Json (Invoke-Layout4 $Command $values $confirmed)
+            exit 0
+        }
+    }
     if(@('init','configure','record-disclosure','stage','apply','record-turn','withdraw','resolve-candidate','recover','migrate-apply','rebuild-index','switch-layout','rollback-layout') -ccontains $Command -and -not $values.ContainsKey('root')){Fail "$Command requires --root for mutating operations."}
     if($Command -ceq 'migrate-plan' -and $confirmed -and -not $values.ContainsKey('root')){Fail 'Confirmed migrate-plan requires --root.'}
     if (@('target-validate','rebuild-index') -ccontains $Command -and $values.ContainsKey('target')) {
@@ -1903,7 +1913,6 @@ try {
     }
     switch($Command){
         'resolve-root'{Write-Json @{'ok'=$true;'command'=$Command;'root'=$root};exit 0}
-        'init'{Write-Json (Initialize-Space $root $confirmed);exit 0}
         'validate'{$result=Validate-Space $root;Write-Json $result;if($result.ok){exit 0}else{exit 1}}
         'status'{$result=Get-Status $root;Write-Json $result.payload;exit $result.code}
         'configure'{Write-Json (Configure-Space $root $values['capture-mode'] $values['next-review-at'] $values['review-stage'] $confirmed $values.ContainsKey('capture-mode') $values.ContainsKey('next-review-at') $values.ContainsKey('review-stage'));exit 0}

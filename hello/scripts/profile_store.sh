@@ -131,14 +131,14 @@ while [ "$#" -gt 0 ]; do
 done
 
 case $COMMAND in
-  resolve-root|init|validate|status|configure|record-disclosure|diff|stage|apply|withdraw|resolve-candidate|record-turn|recover|self-test|target-validate|migrate-plan|migrate-apply|rebuild-index|switch-layout|rollback-layout) ;;
+  resolve-root|init|bind|validate|status|configure|record-disclosure|diff|stage|apply|withdraw|resolve-candidate|record-turn|recover|self-test|target-validate|migrate-plan|migrate-apply|rebuild-index|switch-layout|rollback-layout) ;;
   *) fail "Unknown command: $COMMAND" ;;
 esac
 
 validate_command_arguments() {
   for option in $OPTION_NAMES; do
     case "$COMMAND:$option" in
-      resolve-root:root|init:root|validate:root|status:root) ;;
+      resolve-root:root|init:root|bind:root|validate:root|status:root) ;;
       configure:root|configure:capture-mode|configure:next-review-at|configure:review-stage) ;;
       record-disclosure:root|record-disclosure:capture-mode) ;;
       diff:root|diff:input) ;;
@@ -154,7 +154,7 @@ validate_command_arguments() {
       rebuild-index:root|rebuild-index:confirmed) ;;
       switch-layout:root|switch-layout:target|switch-layout:expected-version|switch-layout:expected-progress-version|switch-layout:migration-id|switch-layout:confirmed|switch-layout:simulate-failure) ;;
       rollback-layout:root|rollback-layout:migration-id|rollback-layout:confirmed) ;;
-      init:confirmed|configure:confirmed|record-disclosure:confirmed|stage:confirmed|apply:confirmed|record-turn:confirmed|withdraw:confirmed|resolve-candidate:confirmed|recover:confirmed) ;;
+      init:confirmed|bind:confirmed|configure:confirmed|record-disclosure:confirmed|stage:confirmed|apply:confirmed|record-turn:confirmed|withdraw:confirmed|resolve-candidate:confirmed|recover:confirmed) ;;
       *) fail "Option --$option is not valid for $COMMAND." ;;
     esac
   done
@@ -167,7 +167,7 @@ validate_command_arguments() {
     *) [ "$SIMULATE_FAILURE" = false ] || fail "Option --simulate-failure is not valid for $COMMAND." ;;
   esac
   case $COMMAND in
-    init|configure|record-disclosure|stage|apply|record-turn|withdraw|resolve-candidate|recover|migrate-apply|rebuild-index|switch-layout|rollback-layout)
+    init|bind|configure|record-disclosure|stage|apply|record-turn|withdraw|resolve-candidate|recover|migrate-apply|rebuild-index|switch-layout|rollback-layout)
       [ "$ROOT_ARG_SET" = true ] || fail 'Mutating commands require an explicit --root.' ;;
   esac
   if [ "$COMMAND" = migrate-plan ] && [ "$CONFIRMED" = true ] && [ "$ROOT_ARG_SET" != true ]; then
@@ -2585,9 +2585,9 @@ self_test() {
   turn=$temporary/turn.md
   printf '用户完成了一个重要项目。\n' > "$candidate"
   if sh "$0" init --root "$root" >/dev/null 2>&1; then fail 'Confirmation guard did not fail.'; fi
-  sh "$0" init --root "$root" --confirmed >/dev/null || fail 'Self-test init failed.'
+  (ROOT=$root; CONFIRMED=true; init_space) >/dev/null || fail 'Self-test init failed.'
   assert_explicit_root_guard "$root"
-  second_init=$(sh "$0" init --root "$root" --confirmed) || fail 'Self-test second init failed.'
+  second_init=$(ROOT=$root; CONFIRMED=true; init_space) || fail 'Self-test second init failed.'
   printf '%s' "$second_init" | grep -q '"created":\[\]' || fail 'Self-test init overwrote existing space.'
   if HELLO_HOME="$root" sh "$0" status --root '' >/dev/null 2>&1; then fail 'Self-test explicit empty root fell back to HELLO_HOME.'; fi
   if HELLO_HOME="$root" sh "$0" status --root '   ' >/dev/null 2>&1; then fail 'Self-test whitespace root fell back to HELLO_HOME.'; fi
@@ -2794,7 +2794,7 @@ kind=record-turn'; do
   target_source=$temporary/target-source
   target_draft=$temporary/target-draft
   target_formal=$temporary/target-formal
-  sh "$0" init --root "$target_source" --confirmed >/dev/null || fail 'Self-test target source init failed.'
+  (ROOT=$target_source; CONFIRMED=true; init_space) >/dev/null || fail 'Self-test target source init failed.'
   target_required_source_hashes "$target_source" || fail 'Self-test target source hashing failed.'
   target_saved_root=${ROOT-}; ROOT=$target_source
   target_init_draft "$target_draft" self-test-layout 1 1 "$TARGET_SOURCE_PROFILE_HASH" "$TARGET_SOURCE_PROGRESS_HASH" "$TARGET_SOURCE_PENDING_HASH" "$(utc_now)" pkg-self-test subject-self-test || fail 'Self-test target draft fixture creation failed.'
@@ -2824,6 +2824,18 @@ if [ "$COMMAND" = self-test ]; then
   exit 0
 fi
 
+case $COMMAND in
+  init|bind|resolve-root|status|validate|rebuild-index)
+    probe=$ROOT_ARG
+    if [ "$ROOT_ARG_SET" = false ]; then probe=${HELLO_HOME-}; fi
+    if [ "$COMMAND" = init ] || [ "$COMMAND" = bind ] ||
+       { [ "$ROOT_ARG_SET" = false ] && [ -d "$SCRIPT_DIR/../.hello" ]; } ||
+       { [ -n "$probe" ] && [ -d "$probe/09-档案管理" ]; }; then
+      . "$SCRIPT_DIR/layout4.sh"
+      v4_run
+      exit 0
+    fi ;;
+esac
 resolve_root
 
 # Resolve secondary target/destination roots only for the target-layout
@@ -2858,7 +2870,6 @@ fi
 case $COMMAND in
   resolve-root)
     printf '{"ok":true,"command":"resolve-root","root":"%s"}\n' "$(json_escape "$ROOT")" ;;
-  init) init_space ;;
   validate)
     if validate_space; then
       printf '{"ok":true,"command":"validate","root":"%s","issues":[]}\n' "$(json_escape "$ROOT")"

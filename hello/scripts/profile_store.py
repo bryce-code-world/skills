@@ -339,7 +339,7 @@ _held_locks: dict[str, int] = {}
 @contextmanager
 def store_lock(root: Path):
     """Take an atomic per-space lock for every read/modify/write operation."""
-    key = str(root)
+    key = os.path.normcase(str(root.resolve()))
     # Read-only validation/status of a not-yet-created space must retain its
     # structured "root does not exist" response; do not create a lock
     # directory as a side effect of that probe.
@@ -3348,9 +3348,10 @@ def build_parser() -> argparse.ArgumentParser:
         item.add_argument("--root")
 
     root_argument(sub.add_parser("resolve-root"))
-    item = sub.add_parser("init")
-    root_argument(item)
-    item.add_argument("--confirmed", action="store_true")
+    for name in ("init", "bind"):
+        item = sub.add_parser(name)
+        root_argument(item)
+        item.add_argument("--confirmed", action="store_true")
     root_argument(sub.add_parser("validate"))
     root_argument(sub.add_parser("status"))
     item = sub.add_parser("configure")
@@ -3456,6 +3457,17 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.command == "self-test":
             emit(self_test())
             return 0
+        if args.command in {"init", "bind", "resolve-root", "validate", "status", "rebuild-index"}:
+            import layout4
+            raw = args.root if args.root is not None else getattr(args, "target", None)
+            if args.root is not None and getattr(args, "target", None) is not None:
+                raise StoreError("Use only one of --root and --target.")
+            bound = raw is None and layout4.CONFIG.parent.exists()
+            probe = raw if raw is not None else os.environ.get("HELLO_HOME")
+            if (args.command in {"init", "bind"} or bound or
+                    (probe and probe.strip() and (Path(probe).expanduser() / "09-档案管理").exists())):
+                emit(layout4.run(args.command, raw, getattr(args, "confirmed", False)))
+                return 0
         if args.command in MUTATING_COMMANDS and args.command != "rebuild-index" and args.root is None:
             # HELLO_HOME remains a convenient read-only discovery fallback,
             # but a write must name its exact profile root.  This fail-closed
@@ -3473,9 +3485,6 @@ def main(argv: Iterable[str] | None = None) -> int:
             root = resolve_root(args.root)
         if args.command == "resolve-root":
             emit({"ok": True, "command": args.command, "root": str(root)})
-            return 0
-        if args.command == "init":
-            emit(init_space(root, args.confirmed))
             return 0
         if args.command == "validate":
             payload, code = validate_space(root)
@@ -3609,7 +3618,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             emit(rollback_layout(root, args.migration_id, args.confirmed))
             return 0
         raise StoreError(f"Unknown command: {args.command}")
-    except (StoreError, OSError, UnicodeError, AssertionError) as exc:
+    except (StoreError, OSError, ValueError, AssertionError) as exc:
         emit({"ok": False, "command": args.command, "error": str(exc)})
         return 2
 

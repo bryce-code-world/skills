@@ -1,0 +1,195 @@
+﻿# Native schema 4 implementation. Loaded only by profile_store.ps1.
+function Assert-LocalPath([string]$Path) {
+    if ([IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path)) {
+        if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { Fail "Linked path: $Path" }
+    }
+}
+
+function Read-LayoutJson([string]$Path) {
+    Assert-LocalPath $Path
+    try {
+        $value = (Read-Text $Path) | ConvertFrom-Json -ErrorAction Stop
+        if ($value -isnot [PSCustomObject]) { Fail 'Expected object' }
+        return $value
+    } catch { Fail "Cannot read JSON: $Path" }
+}
+
+function Test-LayoutInventory($Root, $Spec, $Rebuild) {
+    $required = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $allowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $patterns = @()
+    $paths = @($Spec.paths.PSObject.Properties.Name)
+    foreach ($name in $paths) {
+        if ($name -notmatch '<' -and (!$name.EndsWith('/') -or $name -match '^[^/]+/$')) {
+            [void]$required.Add($name)
+        }
+        $path = $name
+        if ($name.EndsWith('/') -and $name -notlike '09-*' -and !($paths -cmatch ('^' + [regex]::Escape($name) + '.'))) {
+            foreach ($suffix in $Spec.suffixes.PSObject.Properties) {
+                if ($name.StartsWith($suffix.Name)) { $path += $suffix.Value }
+            }
+            $path += '<文件>'
+        }
+        $part = ''
+        foreach ($segment in $path.TrimEnd('/').Split('/')) {
+            $part += $segment
+            if ($part.Length -lt $path.Length) { $part += '/' }
+            if ($part.Contains('<')) {
+                $pattern = $part.Replace('.', '\.').Replace('<年份>', '([0-9]{4}|年份待核实)').Replace('<序号>', '[0-9]+')
+                $pattern = $pattern.Replace('<会话编号>', '[0-9]{4}-[0-9]{2}-[0-9]{2}[\w.-]*').Replace('<轮次编号>', '[\w-]+')
+                $patterns += ($pattern -replace '<[^>]+>', '[^/<>]+')
+            } else { [void]$allowed.Add($part) }
+        }
+    }
+    $dynamic = '^(' + ($patterns -join '|') + ')$'
+    $queue = [Collections.Generic.Queue[string]]::new()
+    $queue.Enqueue($Root)
+    $hashes = [ordered]@{}
+    $indexName = '09-档案管理/04-资料包管理/索引/files.json'
+    while ($queue.Count) {
+        foreach ($path in [IO.Directory]::EnumerateFileSystemEntries($queue.Dequeue())) {
+            Assert-LocalPath $path
+            $rel = $path.Substring($Root.Length + 1).Replace('\','/')
+            if ($rel -ceq '.hello-lock') { continue }
+            if ($rel -ceq $indexName -and [IO.File]::Exists($path)) { continue }
+            $isDir = [IO.Directory]::Exists($path)
+            if ($isDir) { $rel += '/' }
+            if (!$allowed.Contains($rel) -and $rel -cnotmatch $dynamic) { Fail "Unknown path: $rel" }
+            [void]$required.Remove($rel)
+            if ($isDir) { $queue.Enqueue($path); continue }
+            if ($rel -like '09-*.json') { [void](Read-LayoutJson $path) }
+            if ($rel -like '*.md' -and $rel -notmatch '^0[58]-') {
+                try { $body = [IO.File]::ReadAllText($path,$script:StrictUtf8) } catch { Fail "Invalid UTF-8: $rel" }
+                if (!$body.Trim() -or $body.Contains("`r") -or $body.Contains([char]0)) { Fail "Invalid Markdown: $rel" }
+            }
+            $hashes[$rel] = Get-Sha256Hex $path
+        }
+    }
+    if ($required.Count) { Fail ("Missing: " + ($required -join ', ')) }
+    $index = Join-Path $Root $indexName
+    if ($Rebuild) {
+        Write-Atomic $index ((@{schema_version=4;files=$hashes} | ConvertTo-Json -Depth 4 -Compress)+"`n")
+    } else {
+        $old = Read-LayoutJson $index
+        if ($old.schema_version -ne 4 -or !$old.files) { Fail "Invalid index: $index" }
+        foreach ($key in $hashes.Keys) {
+            if ($old.files.$key -cne $hashes[$key]) { Fail "Index mismatch: $key" }
+        }
+        foreach ($key in $old.files.PSObject.Properties.Name) {
+            if (!$hashes.Contains($key)) { Fail "Missing: $key" }
+        }
+    }
+    return $hashes.Count
+}
+
+function New-LayoutFiles($Root, $Spec) {
+    if ([IO.Directory]::GetFileSystemEntries($Root) | Where-Object { [IO.Path]::GetFileName($_) -cne '.hello-lock' }) {
+        Fail 'Nonempty directory. Bind an existing schema 4 package explicitly.'
+    }
+    $metadata = @{schema_version=4;package_id=[guid]::NewGuid().ToString('N');subject_id=[guid]::NewGuid().ToString('N')}
+    $names = @($Spec.paths.PSObject.Properties.Name)
+    $dirs = @($names -cmatch '^[^/]+/$')
+    $created = @()
+    foreach ($name in $dirs) {
+        [void][IO.Directory]::CreateDirectory((Join-Path $Root $name))
+        $created += $name
+    }
+    foreach ($name in $names) {
+        if ($name.EndsWith('/') -or $name.Contains('<')) { continue }
+        $data = '{}'
+        if ($name.EndsWith('.md')) {
+            $data = "# $([IO.Path]::GetFileNameWithoutExtension($name))`n`n$($Spec.paths.$name)"
+            if ($name -ceq 'README.md') {
+                $data += "`n"
+                foreach ($dir in $dirs) { $data += "`n- $dir — $($Spec.paths.$dir)" }
+            }
+        } elseif ($name.EndsWith('/manifest.json')) {
+            $data = $metadata | ConvertTo-Json -Compress
+        } elseif ($name.EndsWith('/state.json')) {
+            $data = ($metadata + @{capture_mode='prompt';profile_version=1;progress_version=1}) | ConvertTo-Json -Compress
+        }
+        Write-Atomic-New (Join-Path $Root $name) ($data + "`n")
+        $created += $name
+    }
+    return $created
+}
+
+function Invoke-Layout4($Command,$Values,$Confirmed) {
+    $install = Split-Path $PSScriptRoot -Parent
+    $local = Join-Path $install '.hello'
+    $config = Join-Path $local 'config.json'
+    $binding = $Command -in @('init','bind')
+    if ($binding -or $Command -eq 'rebuild-index') {
+        Require-Confirmed $Confirmed
+        if (!$Values.ContainsKey('root')) { Fail 'Explicit --root required.' }
+    }
+    Assert-LocalPath $local
+    $lock = $null
+    $held = $false
+    try {
+        if ($binding) {
+            [void][IO.Directory]::CreateDirectory($local)
+            $lock = [IO.File]::Open((Join-Path $local 'binding.lock'),'CreateNew','Write','None')
+        }
+        $cfg = $null
+        if (Test-Path -LiteralPath $config) {
+            $cfg = Read-LayoutJson $config
+            if ($cfg.config_version -ne 1 -or ![IO.Path]::IsPathRooted($cfg.profile_root)) { Fail "Invalid config: $config" }
+        }
+        $raw = if ($Values.ContainsKey('root')) { $Values['root'] } else { $cfg.profile_root }
+        $root = (Resolve-ProfileRoot $raw $true).TrimEnd('\','/')
+        if (!$root -or ($root+'\').StartsWith($install+'\',[StringComparison]::OrdinalIgnoreCase) -or
+            ($install+'\').StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)) { Fail 'Profile must be separate from installation.' }
+        Assert-LocalPath $root
+        if ($cfg -and $Command -ne 'bind' -and $cfg.profile_root -ne $root) { Fail 'Path differs from binding.' }
+        if ($Command -eq 'rebuild-index' -and !$cfg) { Fail 'Bind this package first.' }
+        $created = @()
+        if ($Command -notin @('status','resolve-root')) {
+            $spec = Read-LayoutJson (Join-Path $install 'assets/directory-schema.json')
+            if ($spec.schema_version -ne 4 -or !$spec.paths) { Fail 'Invalid directory schema.' }
+            foreach ($name in $spec.paths.PSObject.Properties.Name) {
+                if ($name -match '(^/|\\|:|(^|/)\.\.(/|$))') { Fail 'Invalid schema path.' }
+            }
+        }
+        if ($Command -eq 'init' -and !$cfg) {
+            [void][IO.Directory]::CreateDirectory($root)
+            Enter-ProfileLock $root
+            $held = $true
+            $created = @(New-LayoutFiles $root $spec)
+        }
+        Assert-LocalPath (Join-Path $root '09-档案管理')
+        $admin = Join-Path $root '09-档案管理/04-资料包管理'
+        Assert-LocalPath $admin
+        $manifest = Read-LayoutJson (Join-Path $admin 'manifest.json')
+        if ($manifest.schema_version -ne 4) { Fail 'Invalid manifest.json version.' }
+        foreach ($key in 'package_id','subject_id') {
+            if ($manifest.$key -cnotmatch '^[a-z0-9-]{1,80}$' -or ($cfg -and $cfg.$key -cne $manifest.$key)) { Fail "Invalid manifest.json $key" }
+        }
+        $state = Read-LayoutJson (Join-Path $admin 'state.json')
+        if ($state.schema_version -ne 4 -or $state.package_id -cne $manifest.package_id -or
+            $state.subject_id -cne $manifest.subject_id -or $state.capture_mode -cnotin @('prompt','auto-stage','explicit') -or
+            $state.profile_version -notmatch '^[1-9][0-9]*$' -or $state.progress_version -notmatch '^[1-9][0-9]*$') { Fail 'Invalid state.json' }
+        $ids = @{package_id=$manifest.package_id;subject_id=$manifest.subject_id}
+        $result = $ids + @{ok=$true;command=$Command;root=$root;schema_version=4;capture_mode=$state.capture_mode;
+                           profile_version=$state.profile_version;progress_version=$state.progress_version}
+        if ($Command -notin @('status','resolve-root')) {
+            if ($Command -eq 'rebuild-index') {
+                Enter-ProfileLock $root
+                $held = $true
+            }
+            if (!$held -and (Test-Path -LiteralPath (Join-Path $root '.hello-lock'))) { Fail 'Profile space is busy.' }
+            $result.file_count = Test-LayoutInventory $root $spec ($created.Count -gt 0 -or $Command -eq 'rebuild-index')
+        }
+        if ($binding) {
+            if (!$cfg -or $cfg.profile_root -cne $root) {
+                $new = $ids + @{config_version=1;profile_root=$root}
+                Write-Atomic $config (($new | ConvertTo-Json -Compress)+"`n")
+            }
+            $result.created = $created
+        }
+        return $result
+    } finally {
+        if ($held) { Exit-ProfileLock $root }
+        if ($lock) { $lock.Dispose(); [IO.File]::Delete((Join-Path $local 'binding.lock')) }
+    }
+}

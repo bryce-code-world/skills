@@ -11,6 +11,7 @@ Desktop.ini
 # Local Agent settings
 .claude/settings.local.json
 .codex/
+hello/.hello/
 
 # Sync and recovery files
 .sync-conflict-*

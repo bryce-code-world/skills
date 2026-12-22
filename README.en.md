@@ -10,7 +10,7 @@ Practical skills built for collaboration between a person and AI.
 
 Each skill starts from a real personal workflow and is then refined into reusable, open instructions.
 
-This repository follows the standard `SKILL.md` directory structure.
+This repository follows the standard `SKILL.md` directory structure. See the [Skill design and acceptance criteria (in Chinese)](./DESIGN.md).
 
 ## Skills
 
@@ -86,7 +86,7 @@ Candidates go only to a pending area by default. They cannot enter the authorita
 
 To prevent a probe or dropped argument from writing to the wrong personal space, every storage command that changes a profile must receive an explicit authorized `--root`; `HELLO_HOME` is only a fallback for read-only probes.
 
-Implicit discovery in ordinary conversations works only when the host invokes the skill through a per-turn Hook and allows implicit invocation; installing `hello` does not provide background scanning or cross-conversation access. The current release runs compatibility schema 2 (the three adapters maintain a root-level single-file space); `assets/profile-templates/target-package/` is a design template for the future directory protocol, not a runnable layout, and it does not migrate existing data automatically.
+Implicit discovery in ordinary conversations works only when the host invokes the skill through a per-turn Hook and allows implicit invocation; installing `hello` does not provide background scanning or cross-conversation access. Version 0.7.0 creates schema 4 packages with local binding, status, validation and file indexing. Interview writes remain limited to legacy layouts. Preserve the installation's `.hello/` on upgrade. Existing data is never migrated automatically. See the [storage contract](hello/references/profile-store-contract.md).
 
 Example:
 

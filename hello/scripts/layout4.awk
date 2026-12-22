@@ -1,0 +1,125 @@
+# Portable reader for Hello's UTF-8 JSON objects (strings, nonnegative integers,
+# nested dictionaries). No evaluation of values as shell commands.
+function error(msg) { print msg > "/dev/stderr"; exit 1 }
+function trim() { sub(/^[ \t\r\n]+/, "", json) }
+function take(s) {
+    trim()
+    if (substr(json,1,1) != s) error("Invalid JSON: " file)
+    json=substr(json,2)
+}
+function string(   s,c) {
+    take("\"")
+    while (length(json)) {
+        c=substr(json,1,1); json=substr(json,2)
+        if (c=="\"") return s
+        if (c=="\\") {
+            c=substr(json,1,1); json=substr(json,2)
+            if (c!="\\" && c!="\"" && c!="/") error("Unsupported escape: " file)
+        }
+        if (c ~ /[[:cntrl:]]/) error("Control character: " file)
+        s=s c
+    }
+    error("Unterminated string: " file)
+}
+function object(prefix,  k,v) {
+    take("{"); trim()
+    if (substr(json,1,1)=="}") {take("}");return}
+    while (1) {
+        k=prefix string()
+        if (k in data) error("Duplicate JSON key: " file)
+        keys[++nkeys]=k
+        take(":"); trim()
+        if (substr(json,1,1)=="{") {
+            if (prefix!="") error("Unexpected nesting: " file)
+            data[k]=""; object(k SUBSEP)
+        } else if (substr(json,1,1)=="\"") data[k]=string()
+        else if (match(json,/^(0|[1-9][0-9]*)/)) {
+            data[k]=substr(json,1,RLENGTH); json=substr(json,RLENGTH+1)
+            numeric[k]=1
+        } else error("Invalid value: " file)
+        trim()
+        if (substr(json,1,1)=="}") {take("}");return}
+        take(",")
+    }
+}
+function load(path,  line) {
+    file=path; json=""; nkeys=0
+    for (k in data) delete data[k]
+    for (k in numeric) delete numeric[k]
+    while ((getline line < file)>0) json=json line "\n"
+    close(file); object(""); trim()
+    if (length(json)) error("Trailing JSON data: " file)
+}
+function rule(path) {
+    gsub(/\./,"[.]",path)
+    gsub(/<年份>/,"([0-9][0-9][0-9][0-9]|年份待核实)",path)
+    gsub(/<序号>/,"[0-9]+",path)
+    gsub(/<会话编号>/,"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][[:alnum:]_.-]*",path)
+    gsub(/<轮次编号>/,"[[:alnum:]_-]+",path)
+    gsub(/<[^>]+>/,"[^/<>]+",path)
+    return "^" path "$"
+}
+function layout(   i,j,p,s,m,count,parts,x,terminal) {
+    load(schema)
+    if (data["schema_version"]!=4) error("Invalid directory schema")
+    for (i=1;i<=nkeys;i++) {
+        if (index(keys[i],"paths" SUBSEP)!=1) continue
+        p=substr(keys[i],7)
+        if (p ~ /(^\/|\\|:|(^|\/)\.\.(\/|$))/) error("Invalid schema path")
+        paths[++total]=p
+        s=p; sub(/[^/]+\/?$/,"",s); parent[s]=1
+    }
+    for (i=1;i<=total;i++) {
+        p=paths[i]
+        if (p !~ /</ && (p ~ /^[^/]+\/$/ || p !~ /\/$/)) {
+            required[p]=1
+            if (mode=="templates") print p "\t" data["paths",p]
+        }
+        if (p ~ /\/$/ && !(p in parent) && p !~ /^09-/) {
+            for (s in data) if (index(s,"suffixes" SUBSEP)==1 && index(p,substr(s,10))==1) p=p data[s]
+            p=p "<文件>"
+        }
+        count=split(p,parts,"/"); x=""
+        for (j=1;j<=count && parts[j]!="";j++) {
+            x=x parts[j] (j<count?"/":"")
+            if (index(x,"<")) patterns[rule(x)]=1
+            else allowed[x]=1
+        }
+    }
+    if (total<9) error("Incomplete directory schema")
+}
+BEGIN {
+    if (mode=="templates" || mode=="paths") {
+        layout()
+        if (mode=="templates") exit
+    } else {
+        load(ARGV[1]); ARGV[1]=""
+        if (mode=="compare") {
+            if (!numeric["schema_version"] || data["schema_version"]!=4 || !("files" in data)) error("Invalid index: " file)
+            for (k in data) if (index(k,"files" SUBSEP)==1) hashes[substr(k,7)]=data[k]
+        } else if (mode=="get") {
+            m=split(fields,items," ")
+            for (i=1;i<=m;i++) {
+                k=items[i]
+                if (!(k in data) || data[k]=="" || ((k ~ /_version$/) != (k in numeric))) error("Invalid " k ": " file)
+                print data[k]
+            }
+            exit
+        } else exit
+    }
+}
+mode=="paths" {
+    if ($0 in required) delete required[$0]
+    if ($0 in allowed) next
+    for (r in patterns) if ($0 ~ r) next
+    error("Unknown path: " $0)
+}
+mode=="compare" {
+    path=substr($0,66)
+    if (hashes[path]!=substr($0,1,64)) error("Index mismatch: " path)
+    delete hashes[path]
+}
+END {
+    if (mode=="paths") for (p in required) error("Missing: " p)
+    if (mode=="compare") for (p in hashes) error("Missing: " p)
+}

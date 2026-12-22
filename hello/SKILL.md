@@ -7,7 +7,16 @@ description: "通过持续、可追溯的访谈建立和维护用户掌控的分
 
 让 AI 逐步认识用户，也帮助用户借助 AI 更准确地认识自己。维护一个分层、可追溯、可移植的个人资料包，不生成固定人格结论。
 
-当前 `hello` 0.6.x 的正式运行只面向 schema 3 目录化资料包；Python、PowerShell、POSIX Shell 三套适配器按 [target-protocol.md](references/target-protocol.md) 保持同一语义。schema 1/2 仅作为一次性迁移输入和历史快照，不再作为日常双读或写入分支。迁移草稿中的条目仍须用户逐条确认，不能因切换布局而自动成为已确认事实。跨普通会话的自动发现仍依赖宿主逐轮 Hook；没有 Hook 时，只在本 Skill 被调用的会话内处理。
+## 0.7.0 资料包分流
+
+在确认命中且核对用途与授权后，先按[存储协议](references/profile-store-contract.md)确认资料类型。
+
+- 首次使用请本人指定独立目录。展示将创建的四份入口和九个一级目录，确认后用 `init` 新建 schema 4。已有 schema 4 用 `bind` 关联，不能重新初始化。绑定仅保存在安装目录的 `.hello/config.json`，升级保留该目录，分发排除。
+- 已绑定时用 `status` 核对资料包与主体。路径失效、版本不符或编号冲突时停写并告知本人。经确认用 `bind` 更换同一资料包的路径，禁止自动补建或扫描。
+- **schema 4 在本版本仅支持目录管理**。可初始化、绑定、查询、校验、重建文件索引。访谈可留在会话内，不能调用下文的旧写入流程，不能声称已保存或迁移。不要为完成访谈直接改写文件。
+- 既有 schema 3 按 [target-protocol.md](references/target-protocol.md) 和下文流程使用明确授权的旧路径，不自动转换。schema 1/2 仅作迁移输入或历史快照。
+
+迁移草稿中的条目仍须用户逐条确认，不能因切换布局而自动成为已确认事实。跨普通会话的自动发现仍依赖宿主逐轮 Hook；没有 Hook 时，只在本 Skill 被调用的会话内处理。
 
 ## 触发边界（供宿主规则直接引用）
 
@@ -64,12 +73,12 @@ description: "通过持续、可追溯的访谈建立和维护用户掌控的分
 按以下顺序解析根目录：
 
 1. 用户本次明确指定的目录。
-2. 只读探针在没有显式目录时才可使用环境变量 `HELLO_HOME`。
+2. 已绑定的 schema 4 目录。旧版只读探针仅在无绑定、无显式目录时可用 `HELLO_HOME`。
 3. 都没有时，说明尚未配置并询问用户；不要自行选择目录。
 
-任何会改变资料空间的命令（包括 `init`、`configure`、`record-disclosure`、`stage`、`apply`、`record-turn`、`withdraw`、`recover`、`migrate-apply`、`rebuild-index`、`switch-layout` 和 `rollback-layout`）都必须显式带 `--root <已授权目录>`；不能让它们回退到 `HELLO_HOME`。显式的空字符串或全空白 root 也必须失败关闭，不能解析为当前目录或空白命名目录。这样可防止审查探针、包装器或丢失参数时误写另一份资料。测试和审查命令必须始终传入隔离临时根。
+任何会改变资料空间的命令（包括 `init`、`bind`、`configure`、`record-disclosure`、`stage`、`apply`、`record-turn`、`withdraw`、`recover`、`migrate-apply`、`rebuild-index`、`switch-layout` 和 `rollback-layout`）都必须显式带 `--root <已授权目录>`；不能让它们回退到 `HELLO_HOME`。显式的空字符串或全空白 root 也必须失败关闭，不能解析为当前目录或空白命名目录。这样可防止审查探针、包装器或丢失参数时误写另一份资料。测试和审查命令必须始终传入隔离临时根。
 
-路径不存在时，先展示准确路径和将创建的结构，获得确认后再初始化。只读取用户授权的现有资料，不扫描其他目录。若根级 `.hello-state` 或 manifest 明确标记 `layout=target-draft|target`，必须先读 [target-protocol.md](references/target-protocol.md)：`target-draft` 只能运行只读校验、迁移计划或经确认的迁移应用；`target` 根只能由目标协议的入口处理，不得把它交给只懂 schema 2 的旧适配器。目标样板中的 `target-draft` 文字仍只是说明，不是运行时 marker，不能靠目录存在推断布局。
+仅首次新建且未绑定时允许创建目录。只读取用户授权的现有资料，不扫描其他目录。若根级 `.hello-state` 或 manifest 明确标记 `layout=target-draft|target`，必须先读 [target-protocol.md](references/target-protocol.md)：`target-draft` 只能运行只读校验、迁移计划或经确认的迁移应用；`target` 根只能由目标协议的入口处理，不得把它交给只懂 schema 2 的旧适配器。目标样板中的 `target-draft` 文字仍只是说明，不是运行时 marker，不能靠目录存在推断布局。
 
 读取或修改资料前，读取 [information-model.md](references/information-model.md)。正式运行只使用新版目录化资料包；旧 schema 仅在一次性迁移读取时适用。
 

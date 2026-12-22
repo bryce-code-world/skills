@@ -1,20 +1,14 @@
 import json
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[4]
-SKILL = ROOT / "skills" / "bryce-skills" / "hello"
+SKILL = Path(__file__).resolve().parents[1]
 CANDIDATE_ID = "C-20260831T000000Z-1"
-
-
-def bash_available() -> bool:
-    try:
-        return subprocess.run(["bash", "-c", "exit 0"], capture_output=True).returncode == 0
-    except OSError:
-        return False
 
 
 def make_target(root: Path) -> None:
@@ -88,7 +82,7 @@ class CandidateResolutionTests(unittest.TestCase):
                 command + [
                     "resolve-candidate",
                     "--root",
-                    str(root),
+                    root.name,
                     "--id",
                     CANDIDATE_ID,
                     "--disposition",
@@ -99,6 +93,7 @@ class CandidateResolutionTests(unittest.TestCase):
                     "MIG-声-0016",
                     "--confirmed",
                 ],
+                cwd=temp,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -114,8 +109,9 @@ class CandidateResolutionTests(unittest.TestCase):
             self.assertEqual(index["entries"][0]["disposition"], "merged")
 
     def test_python_resolve_candidate_archives_and_records_disposition(self):
-        self._assert_resolution(["python", str(SKILL / "scripts" / "profile_store.py")])
+        self._assert_resolution([sys.executable, str(SKILL / "scripts" / "profile_store.py")])
 
+    @unittest.skipUnless(shutil.which("powershell.exe"), "Windows PowerShell required")
     def test_powershell_resolve_candidate_archives_and_records_disposition(self):
         self._assert_resolution(
             [
@@ -128,9 +124,9 @@ class CandidateResolutionTests(unittest.TestCase):
             ]
         )
 
-    @unittest.skipUnless(bash_available(), "bash is required for the POSIX adapter test")
+    @unittest.skipUnless(shutil.which("sh"), "POSIX shell required")
     def test_shell_resolve_candidate_archives_and_records_disposition(self):
-        self._assert_resolution(["bash", str(SKILL / "scripts" / "profile_store.sh")])
+        self._assert_resolution([shutil.which("sh"), (SKILL / "scripts" / "profile_store.sh").as_posix()])
 
 
 if __name__ == "__main__":
