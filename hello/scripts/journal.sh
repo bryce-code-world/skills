@@ -109,14 +109,20 @@ EOF
   fi
   [ ! -e "$pending" ] || fail 'Interrupted journal; recover first.'
   v4_inventory
-  old=
+  old=; material_hash=; material=
+  if [ "$op" = extract ] && [ -n "$TARGET_ARG" ]; then
+    case "$TARGET_ARG" in [A-Za-z]:*) TARGET_ARG=$(cygpath -u "$TARGET_ARG") || fail 'Invalid original.' ;; esac
+    [ -f "$TARGET_ARG" ] && [ ! -L "$TARGET_ARG" ] || fail 'Missing original.'
+    material=$TARGET_ARG
+    material_hash=$(journal_hash "$material") || fail 'Cannot verify original.'
+  fi
   case "$op" in plan|import|rollback) journal_plan ;; esac
   mkdir "$stage" || fail 'Cannot prepare changes.'
-  LC_ALL=C awk -v mode=journal -v schema="$spec" -v request="$INPUT" -v root="$ROOT" -v old="$old" \
+  HELLO_MATERIAL="$material" LC_ALL=C awk -v materialHash="$material_hash" -v mode=journal -v schema="$spec" -v request="$INPUT" -v root="$ROOT" -v old="$old" \
       -v now="$(utc_now)" -v pkg="$pkg" -v subid="$subid" -v pv="$pv" -v cv="$cv" -v capture="$capture" \
       -v stage="$stage" -v archive="$archive" -v work="$work" -v hashes="$work/hashes" \
       -v matrixTemplate="$SCRIPT_DIR/../assets/profile-templates/target-package/主题覆盖矩阵.md" \
-      -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/interview.awk" -f "$SCRIPT_DIR/history.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
+      -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/interview.awk" -f "$SCRIPT_DIR/history.awk" -f "$SCRIPT_DIR/extraction.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
   if [ -s "$work/changes" ]; then
     printf '%s %s\n' "$pkg" "$subid" > "$stage/plan" || fail 'Cannot stage.'
     n=0

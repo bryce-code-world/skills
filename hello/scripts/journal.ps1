@@ -1,6 +1,7 @@
 ﻿# Schema 4 interview journal. Stage a complete redo set before publishing any changes.
 . (Join-Path $PSScriptRoot 'interview.ps1')
 . (Join-Path $PSScriptRoot 'history.ps1')
+. (Join-Path $PSScriptRoot 'extraction.ps1')
 $ReviewFile = '09-档案管理/02-审核与核实/候选处置索引.json'
 $InboxFile = '09-档案管理/02-审核与核实/待确认信息.md'
 $ProgressFile = '09-档案管理/01-访谈与回访/访谈进度.md'
@@ -240,6 +241,10 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         if ($op -ceq 'preview') {
             if (!$r -or $r.status -cne 'pending') { Fail 'Not pending.' }
             $reply.review=(Get-FileVersion (Join-Path $root $ReviewFile))+'-'+$id
+            if ($r.domain) {
+                $reply.support=@($rows.Values | Where-Object { $_.status -ceq 'support' -and $_.parent -ceq $id })
+                $reply.conflict=Test-Dispute $r
+            }
             $reply.before=$active[[string]$r.entity]; $reply.after=$r
             return $reply
         }
@@ -296,13 +301,17 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                 }
                 Set-InterviewCursor ([string]$q.focus) $count $q.question
             }
+            'extract' {
+                Write-Extraction
+                if (!$reply.added) { return $reply }
+            }
             'propose' {
                 Need-Fields $q 'id entity topic source title previous occurred'
                 $s=$rows[$q.source]
                 $levels=@{low=1;medium=2;high=3}
                 if (!$s -or $s.id -cne $q.source -or $s.status -cnotin 'active','pending' -or !$s.id.StartsWith('S-') -or
                     ($s.scope -cne 'context' -and $q.scope -ceq 'context') -or $levels[$s.sensitivity] -gt $levels[$q.sensitivity]) { Fail 'Source or permission mismatch.' }
-                if ($rows.Contains($id) -or $id -cnotmatch '^C-[a-zA-Z0-9_-]+$' -or $q.entity -cnotmatch '^(CL|D|E)-[a-zA-Z0-9_-]+$' -or
+                if (($rows.Contains($id) -and !$r.domain) -or $id -cnotmatch '^C-[a-zA-Z0-9_-]+$' -or $q.entity -cnotmatch '^(CL|D|E)-[a-zA-Z0-9_-]+$' -or
                     $q.title -match '[/\\:*?"<>|]' -or $q.title.Length -gt 60) { Fail 'Invalid identifier or title.' }
                 $path=Get-EntityPath $q $spec
                 $prior=$active[$q.entity]
@@ -313,6 +322,12 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                     ($rows.Values | Where-Object { $_.entity -eq $q.entity -and $_.status -eq 'withdrawn' })) { Fail 'Identifier in use.' }
                 $row=[ordered]@{status='pending';at=$now;path=$path}
                 foreach ($k in 'id','entity','source','title','topic','text','previous','scope','sensitivity','occurred') { $row[$k]=$q.$k }
+                if ($r.domain) {
+                    Test-ExtractionRoute $r
+                    foreach ($key in 'domain','type','evidence','locator','related') {
+                        if ($r.$key) { $row[$key]=$r.$key }
+                    }
+                } elseif ($s.medium) { Fail 'Use the extracted candidate ID.' }
                 Set-HistoryProposal
                 $rows[$id]=[PSCustomObject]$row
             }
@@ -328,6 +343,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             'accept' {
                 if ($q.review -cne ((Get-FileVersion (Join-Path $root $ReviewFile))+'-'+$id)) { Fail 'Preview this revision first.' }
                 if (!$r -or !$r.entity -or $r.status -cne 'pending' -or $r.previous -cne $q.previous) { Fail 'Review required.' }
+                if ($r.domain -and (Test-Dispute $r)) { Fail 'Resolve conflict first.' }
                 if ($r.path -cne (Get-EntityPath $r $spec)) { Fail 'Topic changed. Review a new proposal.' }
                 $prior=$active[$r.entity]
                 if ($prior) {
@@ -353,6 +369,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                     $r.status='withdrawn'; $invalid+=$id
                 } elseif (!$active[$id] -or $active[$id].entity -cne $id) { Fail 'Unknown active record.' }
                 foreach ($item in $rows.Values) {
+                    if ($item.domain -and $item.source -ceq $id -and $item.status -cin 'pending','support') { $item.status='withdrawn' }
                     if (!$item.entity -or ($item.source -cne $id -and $item.entity -cne $id)) { continue }
                     if ($item.status -ceq 'accepted') {
                         $invalid+=$item.entity
@@ -386,11 +403,14 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                 if ($row.entity.StartsWith('CL-')) { $overview+=$line } else { $timeline+="$($row.occurred) · $($line.Substring(2))" }
             }
         }
+        if ($op -cin 'extract','withdraw','reject','accept') { Write-Checks }
         Set-View $InboxFile $inbox
         Set-View $SourcesFile $sources
-        Set-View '个人全景档案.md' $overview
-        Set-View '人生时间线.md' @($timeline | Sort-Object | ForEach-Object { "- $_" })
-        if ($op -cin 'accept','withdraw') { Write-PersonalChanges }
+        if ($op -cin 'accept','withdraw') {
+            Set-View '个人全景档案.md' $overview
+            Set-View '人生时间线.md' @($timeline | Sort-Object | ForEach-Object { "- $_" })
+            Write-PersonalChanges
+        }
         [void](Add-Change $ReviewFile ((Convert-JournalJson $rows)+"`n"))
         [void](Add-Change $LogFile ((Read-Text (Join-Path $root $LogFile))+"`n- $now · v$($state.profile_version) · $op $id $reason`n"))
         [void](Add-Change $StateFile4 ((Convert-JournalJson $state)+"`n"))

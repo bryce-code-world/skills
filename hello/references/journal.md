@@ -7,7 +7,7 @@
 在相应平台用 `profile_store.ps1` 或 `profile_store.sh` 执行同一命令。
 
 ```text
-journal --root <已绑定目录> --input <本地请求.json> [--target <只读旧包>] [--confirmed]
+journal --root <已绑定目录> --input <本地请求.json> [--target <原件文件或只读旧包>] [--confirmed]
 ```
 
 请求使用 UTF-8 JSON 对象，文字用非空单行原文，不带控制符。用私有临时文件传入，完成后清理。禁止把正文放进命令行、仓库、测试日志或外部服务。返回结果也可能含私密内容。
@@ -15,6 +15,10 @@ journal --root <已绑定目录> --input <本地请求.json> [--target <只读�
 - `resume`、`preview`、`asof`、`context`、`plan`、`coverage` 只读。其余操作必须获得相应授权后带 `--confirmed`。脚本无法证明用户看过内容或同意操作。
 - 每次写入从 `status` 或上次结果取 `profile_version`、`progress_version`，分别传入 `version`、`progress`。恢复按原事务执行。版本冲突时重读、展示差异并重新确认，禁止仅刷新版本后强写。
 - `status` 只核对元数据。访谈操作会在本机校验包内文件摘要，须有相应本地访问授权。未获授权不执行，尤其不能把全包检查当作对外任务的最小读取授权。
+
+## 提取与核实（0.9.2 起）
+
+按[统一提取协议](extraction.md)使用 `extract`。该操作只登记获准的来源、候选及缺口。普通 `propose` 仍可用于访谈。已有提取候选必须沿用其编号和证据，完成归类后重新预览，不能直接接受未归类的内容。
 
 ## 深度访谈（0.9.0 起）
 

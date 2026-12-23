@@ -29,7 +29,19 @@ function object(prefix,  k,v) {
         if (k in data) error("Duplicate JSON key: " file)
         keys[++nkeys]=k
         take(":"); trim()
-        if (substr(json,1,1)=="{") {
+        if (k=="candidates" && substr(json,1,1)=="[") {
+            take("["); trim(); arraySize=0
+            if (substr(json,1,1)!="]") {
+                while (1) {
+                    if (++arraySize>32) error("Too many candidates")
+                    object("candidates" SUBSEP arraySize SUBSEP)
+                    trim()
+                    if (substr(json,1,1)=="]") break
+                    take(",")
+                }
+            }
+            take("]"); data[k]=arraySize
+        } else if (substr(json,1,1)=="{") {
             if (prefix!="") error("Unexpected nesting: " file)
             data[k]=""; object(k SUBSEP)
         } else if (substr(json,1,1)=="\"") data[k]=string()
@@ -43,7 +55,7 @@ function object(prefix,  k,v) {
     }
 }
 function load(path,  line) {
-    file=path; json=""; nkeys=0
+    file=path; json=""; nkeys=0; arraySize=-1
     for (k in data) delete data[k]
     for (k in numeric) delete numeric[k]
     while ((getline line < file)>0) json=json line "\n"

@@ -82,6 +82,139 @@ class Journal(unittest.TestCase):
             self.call("accept", **args, ok=False)
             self.assertEqual(before, snapshot(self.root))
 
+    def extract(self, items, *, medium="chat", locator="mock/1", excerpt="我体重68 kg",
+                quality="personal", **kwargs):
+        return self.call("extract", candidates=items, medium=medium, locator=locator,
+                         excerpt=excerpt, quality=quality, **kwargs)
+
+    metric = dict(domain="01.02", type="fact", subject="体重", summary="68 kg",
+                  evidence="体重68 kg", occurred="")
+    checks = Path("09-档案管理/02-审核与核实/未知与冲突.md")
+
+    def test_extract_validation(self):
+        before = snapshot(self.root)
+        for bad in [None, {}, "bad", [dict(self.metric, entity="CL-1")],
+                    [dict(self.metric, domain="01.11")], [dict(self.metric, type="advice")],
+                    [dict(self.metric, occurred="2021-02-29")], [dict(self.metric, subject=3)],
+                    [dict(self.metric, summary="98 kg")], [self.metric, dict(self.metric, evidence="不存在")]]:
+            self.extract(bad, ok=False)
+        self.extract([], quality="general", excerpt="通用知识")
+        self.extract([self.metric], quality="general", ok=False)
+        self.extract([self.metric], authorize=False, ok=False)
+        self.extract([])
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_extract_report(self):
+        report = self.base / "虚构体检.csv"
+        report.write_bytes("2022-06-01,体重68 kg\n2023-06-01,体重69 kg\n".encode())
+        scan = self.base / "副本.csv"
+        shutil.copyfile(report, scan)
+        a = dict(self.metric, occurred="2022-06-01", evidence="2022-06-01,体重68 kg")
+        b = dict(a, occurred="2023-06-01", summary="69 kg", evidence="2023-06-01,体重69 kg")
+        def submit(file, data, **kw):
+            return self.extract(data, medium="table", locator="sheet1:R1-R2", legacy=file,
+                                excerpt="2022-06-01,体重68 kg 2023-06-01,体重69 kg", **kw)
+        submit(report, [dict(a, occurred=b["occurred"])], ok=False)
+        submit(report, [a,b])
+        before = snapshot(self.root)
+        submit(scan, [a,b])
+        self.assertEqual(before, snapshot(self.root))
+        rows = self.rows()
+        self.assertEqual(len([x for x in rows if x.startswith("S-")]), 1)
+        self.assertEqual(sorted((r["occurred"],r["text"]) for r in rows.values() if r.get("domain")),
+                         [("2022-06-01","68 kg"),("2023-06-01","69 kg")])
+        submit(scan, [dict(b, summary="80 kg", evidence="体重80 kg")], ok=False)
+        self.assertFalse(list((self.root / "05-原始资料").rglob("*.csv")))
+        self.cli("validate")
+
+    def test_extract_merge(self):
+        files = ["个人全景档案.md","04-人生经历/个人变化日志.md","09-档案管理/01-访谈与回访/主题覆盖矩阵.md"]
+        self.call("turn", **dict(TURN, text="我的测量值为68 kg"))
+        before = snapshot(self.root)
+        self.extract([self.metric])
+        cid, = self.call("resume")["pending"]
+        self.extract([dict(self.metric, evidence="测量值为68 kg")], medium="interview",
+                     source=SOURCE, locator="T-0001", excerpt="我的测量值为68 kg")
+        self.assertEqual(self.call("resume")["pending"], [cid])
+        self.assertEqual(self.call("preview", id=cid)["support"][0]["source"], SOURCE)
+        self.extract([dict(self.metric, summary="70 kg", evidence="体重70 kg")],
+                     locator="mock/2", excerpt="我体重70 kg")
+        other, = set(self.call("resume")["pending"])-{cid}
+        self.assertIn(cid, (self.root / self.checks).read_text(encoding="utf8"))
+        req = dict(ITEM, id=cid, source=self.rows()[cid]["source"], text="68 kg", title="体重",
+                   topic="01-物理世界/02-身体健康/04-体检与检查", occurred="未知", scope="private", sensitivity="high")
+        self.call("propose", **req, ok=False)
+        self.call("reject", id=other, reason="有误")
+        self.extract([dict(self.metric, summary="70 kg", evidence="体重70 kg")],
+                     locator="mock/2", excerpt="我体重70 kg")
+        self.assertEqual(self.call("resume")["pending"], [cid])
+        self.call("propose", **dict(req, scope="context"), ok=False)
+        for path in files:
+            self.assertEqual(before.get(Path(path)), snapshot(self.root).get(Path(path)))
+        self.approve(req)
+        self.call("context", id="CL-1", ok=False)
+        self.assertEqual(self.rows()[cid]["status"], "accepted")
+        self.assertNotIn(None, self.rows()[cid].values(), "portable index accepts no JSON nulls")
+        self.cli("validate")
+
+    def test_extract_paraphrase(self):
+        meaning = dict(domain="03.03", type="belief", subject="职业取舍", occurred="",
+                       summary="时间更重要", evidence="对我而言时间更重要")
+        self.extract([meaning], excerpt=meaning["evidence"])
+        cid, = self.call("resume")["pending"]
+        alt = dict(meaning, summary="先看自由时间", evidence="我先看自由时间")
+        self.extract([alt], excerpt=alt["evidence"], locator="mock/2", equivalent=cid)
+        self.assertEqual([cid], self.call("resume")["pending"])
+        proof = self.call("preview", id=cid)["support"][0]
+        self.assertEqual(proof["evidence"], alt["evidence"])
+        self.call("withdraw", id=proof["source"], reason="撤回补充")
+        self.assertEqual([], self.call("preview", id=cid)["support"])
+        self.call("withdraw", id=self.rows()[cid]["source"], reason="撤回")
+        self.assertEqual([], self.call("resume")["pending"])
+        self.extract([meaning], excerpt=meaning["evidence"], ok=False)
+
+    def test_extract_existing(self):
+        self.call("turn", **dict(TURN, text="原记录体重66 kg"))
+        self.approve(dict(ITEM, text="66 kg", title="体重", occurred="未知",
+                          topic="01-物理世界/02-身体健康/04-体检与检查"))
+        self.extract([self.metric])
+        cid, = self.call("resume")["pending"]
+        self.assertIn(cid, (self.root/self.checks).read_text(encoding="utf8"))
+        self.assertEqual("C-1", self.call("preview", id=cid)["after"]["related"])
+        self.assertEqual(self.call("context", id="CL-1")["text"], "66 kg")
+        self.call("reject", id=cid, reason="误读")
+        self.assertNotIn(cid, (self.root/self.checks).read_text(encoding="utf8"))
+
+    def test_extract_scan(self):
+        original = self.base / "报告扫描件.bin"
+        original.write_bytes(b"\0fixture\xff")
+        duplicate = self.base / "扫描副本.bin"
+        shutil.copyfile(original, duplicate)
+        args = dict(medium="image", locator="虚构报告A/第1页", excerpt="体重68 kg")
+        self.extract([self.metric], legacy=original, **args, ok=False)
+        self.extract([self.metric], legacy=original, **args, verified="yes")
+        before = snapshot(self.root)
+        self.extract([self.metric], legacy=duplicate, **args, verified="yes")
+        self.assertEqual(before, snapshot(self.root))
+        self.assertEqual(len(self.rows()), 2)
+        self.extract([self.metric], medium="text", legacy=duplicate, excerpt="体重68 kg", ok=False)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_extract_sources(self):
+        for medium in ["document","image","text"]:
+            file = self.base / medium
+            file.write_bytes((medium+" 体重68 kg").encode())
+            if medium=="image":
+                self.extract([], medium=medium, legacy=file, locator="p2", quality="unreadable", excerpt="")
+                self.assertIn("p2", (self.root / self.checks).read_text(encoding="utf8"))
+            else:
+                self.extract([self.metric], medium=medium, legacy=file, locator="p1", excerpt="体重68 kg", verified="yes")
+        cid, = self.call("resume")["pending"]
+        self.call("reject", id=cid, reason="不采纳")
+        self.extract([self.metric], medium="text", legacy=file, locator="p1", excerpt="体重68 kg")
+        self.assertEqual(self.call("resume")["pending"], [])
+        self.cli("validate")
+
     def test_history_move(self):
         log = self.root / "04-人生经历/个人变化日志.md"
         self.call("turn", **dict(TURN, text="虚构：2020年元旦起住青城，2023年5月1日搬到白城。"))

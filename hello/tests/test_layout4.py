@@ -174,7 +174,9 @@ class LayoutTests(unittest.TestCase):
         def included(path):
             return any(fnmatch.fnmatchcase("hello/" + path, rule) for rule in entry["include"])
         self.assertFalse(included(".hello/config.json"))
-        for file in ("SKILL.md", "scripts/layout4.py", "scripts/history.ps1", "scripts/history.awk", "assets/directory-schema.json"):
+        for file in ("SKILL.md", "scripts/layout4.py", "scripts/history.ps1", "scripts/history.awk",
+                     "scripts/extraction.ps1", "scripts/extraction.awk", "references/extraction.md",
+                     "assets/extraction.schema.json", "assets/directory-schema.json"):
             self.assertTrue(included(file), file)
 
     def test_concurrent_write_guard(self):

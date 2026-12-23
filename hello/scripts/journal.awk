@@ -130,7 +130,11 @@ function propose(  id,s,t,e,p,prev,i,n,keys) {
         if(q["previous"]!=prev) error("Stale correction")
         if(p!=row[prev,"path"]) checkYearCorrection(q["kind"],e,q["title"],q["occurred"],t,prev,p)
     } else if(q["previous"]!="new" || (p in files) || retired[e]) error("Identifier in use")
-    remember(id)
+    if(row[id,"domain"]!="") routeCandidate(id,e,s,t)
+    else {
+        if(row[s,"medium"]!="") error("Use the extracted candidate ID")
+        remember(id)
+    }
     row[id,"path"]=p; row[id,"status"]="pending"; row[id,"at"]=now
     n=split("id entity topic source title previous occurred scope sensitivity text",keys," ")
     for(i=1;i<=n;i++) row[id,keys[i]]=q[keys[i]]
@@ -161,8 +165,9 @@ function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,d
     }
     for(i=1;i<=eventCount;i++) timeline=timeline "- " events[i]
     if(op=="accept" || op=="withdraw") personalChanges()
+    if(op~/^(extract|withdraw|reject|accept)$/) writeChecks()
     view(inboxFile,inbox); view(sourceFile,sources)
-    view("个人全景档案.md",overview); view("人生时间线.md",timeline)
+    if(op=="accept" || op=="withdraw") { view("个人全景档案.md",overview); view("人生时间线.md",timeline) }
     change(review,all "}")
     l=root "/" logFile; body=""
     while((getline line < l)>0) body=body line "\n"
@@ -183,13 +188,13 @@ BEGIN {
     state="09-档案管理/04-资料包管理/state.json"
     changes=work "/changes"; inventory=work "/inventory"
     copies=work "/copies"; deletes=work "/deletes"
-    load(request)
+    load(request); batchSize=arraySize
     for(k in data) { q[k]=data[k]; if(index(k,"mapping" SUBSEP)==1) mapped++ }
     for(k in numeric) num[k]=1
     op=q["op"]; id=q["id"]
     load(root "/" state); question=data["question"]; focus=data["focus"]; streak=data["streak"]+0
     load(root "/" review)
-    nf=split("id path at status sensitivity scope entity source topic title text previous occurred kind origin cause until confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity",fields," ")
+    nf=split("id path at status sensitivity scope entity source topic title text previous occurred medium gap domain type evidence locator parent related kind origin cause until confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity",fields," ")
     for(i=1;i<=nkeys;i++) {
         k=keys[i]
         if(split(k,part,SUBSEP)==1) remember(k)
@@ -209,7 +214,7 @@ BEGIN {
     if(op=="resume") result(pace() ",\"pending\":[" pendingList "],\"question\":" quote(question))
     if(op=="preview") {
         if(row[id,"status"]!="pending") error("Not pending")
-        result(",\"review\":" quote(files[review] "-" id) ",\"before\":" record(active[row[id,"entity"]]) ",\"after\":" record(id))
+        result(",\"review\":" quote(files[review] "-" id) ",\"before\":" record(active[row[id,"entity"]]) ",\"after\":" record(id) extractionPreview(id))
     }
     if(op=="context") {
         x=active[id]; s=row[x,"source"]
@@ -243,7 +248,8 @@ BEGIN {
         row[id,"at"]=now; row[id,"status"]="active"; row[id,"path"]=p
         change(p,"# " id "\n\n" q["text"])
         cursor(q["focus"],q["question"])
-    } else if(op=="propose") propose()
+    } else if(op=="extract") extractBatch()
+    else if(op=="propose") propose()
     else if(op=="mark") matrix()
     else if(op=="pause") cursor("","")
     else if(op=="explore" || op=="reflect") explore()
@@ -256,6 +262,7 @@ BEGIN {
         if(q["review"]!=files[review] "-" id) error("Preview this revision first")
         e=row[id,"entity"]; prior=active[e]; s=row[id,"source"]; p=row[id,"path"]
         if(e=="" || row[id,"status"]!="pending" || row[id,"previous"]!=q["previous"] || row[s,"status"]!~/^(pending|active)$/) error("Review required")
+        if(row[id,"domain"]!="" && dispute(id)) error("Resolve conflict first")
         if(p!=entityPath(e,row[id,"topic"],row[id,"title"])) error("Topic changed. Review a new proposal.")
         if(prior!=""){
             if(prior!=q["previous"]) error("Stale correction")
@@ -275,6 +282,7 @@ BEGIN {
         } else if(!active[id]) error("Unknown active record")
         for(i=1;i<=count;i++){
             x=ids[i]; e=row[x,"entity"]
+            if(row[x,"domain"]!="" && row[x,"source"]==id && row[x,"status"]~/^(pending|support)$/) row[x,"status"]="withdrawn"
             if(!e || (e!=id && row[x,"source"]!=id)) continue
             if(row[x,"status"]=="accepted") {
                 invalid[e]=1; invalidCount++
