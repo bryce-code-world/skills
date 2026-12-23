@@ -17,7 +17,7 @@
 | Skill | 作用 |
 |---|---|
 | [AI 多媒体生产套件（ai-multi-media-kit）](./ai-multi-media-kit/SKILL.md) | 用内置 Remotion 模板制作和定点修改可编辑视频；知识库、批量生产、审核与授权发布按需启用。 |
-| [你好（hello）](./hello/SKILL.md) | 通过持续访谈和跨会话候选发现，建立并维护用户掌控的分层个人资料包；目标架构中《个人全景档案》是聚合索引，当前兼容空间仍保留单文件正文。 |
+| [你好（hello）](./hello/SKILL.md) | 通过持续访谈建立个人档案，按来源审核变化，换设备后继续访谈。 |
 | [鹰眼（eagle-eye）](./eagle-eye/SKILL.md) | 面向目标读者发现、核验并交付值得写且具有独特角度的 AI 选题。 |
 | [闪电（lightning）](./lightning/SKILL.md) | 在不丢失关键信息的前提下，把内部文档整理成自己易读、AI 易于行动的形式。 |
 | [架构图（architecture）](./architecture/SKILL.md) | 把已确认的架构事实转译成可信、清晰、可离线打开的单文件 HTML 架构图。 |
@@ -96,7 +96,7 @@ https://github.com/bryce-code-world/skills/tree/main/ai-multi-media-kit
 
 为防止探针或参数丢失误写个人资料，所有会改变资料空间的存储命令都必须显式传入已授权的 `--root`；`HELLO_HOME` 仅作为只读探针的回退。
 
-普通会话中的隐式发现只有在宿主按每轮消息调用 Hook 且允许隐式调用时才可发生；安装 `hello` 本身不提供后台扫描或跨会话读取。0.9.4 支持[持续回访和按需生成背景](hello/references/journal.md#持续回访与授权输出)，[三端 Hook 和后台队列](hello/references/hooks.md)仅限隔离验证。支持[从多类材料提取待审候选](hello/references/extraction.md)、[个人变化日志与按日回看](hello/references/journal.md#个人变化与按日回看)。支持[深度访谈](hello/references/interview-method.md)和[认知探索](hello/references/exploration.md)，按 17 个主题、31 个领域分别核对[覆盖情况](hello/references/coverage.md)。支持 schema 4 [访谈续接、逐条确认、更正撤回及旧包隔离迁移](hello/references/journal.md)。升级时保留安装目录的 `.hello/`，已有资料不自动迁移。详见[存储协议](hello/references/profile-store-contract.md)。
+普通会话中的隐式发现只有在宿主按每轮消息调用 Hook 且允许隐式调用时才可发生；安装 `hello` 本身不提供后台扫描或跨会话读取。1.0.0 支持[跨平台交接与回退](hello/references/dependencies.md)、[持续回访和按需生成背景](hello/references/journal.md#持续回访与授权输出)，[三端 Hook 和后台队列](hello/references/hooks.md)仅限隔离验证。支持[从多类材料提取待审候选](hello/references/extraction.md)、[个人变化日志与按日回看](hello/references/journal.md#个人变化与按日回看)。支持[深度访谈](hello/references/interview-method.md)和[认知探索](hello/references/exploration.md)，按 17 个主题、31 个领域分别核对[覆盖情况](hello/references/coverage.md)。支持 schema 4 [访谈续接、逐条确认、更正撤回及旧包隔离迁移](hello/references/journal.md)。升级时保留安装目录的 `.hello/`，已有资料不自动迁移。详见[存储协议](hello/references/profile-store-contract.md)。
 
 使用示例：
 

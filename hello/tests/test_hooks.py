@@ -100,6 +100,50 @@ cat "$d/result"
         self.assertNotIn(TEXT.encode(), result)
         return json.loads(result)
 
+    def lifecycle(self, host):
+        self.configure(host=host, dispatch="manual")
+        registered = self.control("register")
+        self.assertTrue(registered["enabled"])
+        self.assertEqual((registered["last_success"], registered["last_trigger"]), ("", ""))
+        fragment = self.run_dir / ("hello-" + host) / "hooks.json"
+        events = json.loads(fragment.read_bytes())["hooks"]
+        self.assertIn("PreInvocation" if host == "agy" else "UserPromptSubmit", events)
+        self.assertIn("managed", events["Stop"][0]["hooks"][0]["command"])
+        self.event()
+        self.event("Stop")
+        self.assertEqual(self.control("drain")["success"], 1)
+        self.assertFalse(self.control("pause")["enabled"])
+        self.event(turn=2)
+        self.assertTrue(self.control("resume")["enabled"])
+        self.event("Stop", turn=2)
+        self.assertEqual(self.control("status")["backlog"], 0)
+        self.event(turn=3)
+        self.event("Stop", turn=3)
+        moved = self.base / "迁移副本"
+        shutil.copytree(self.root, moved)
+        store = RUN + [self.app / "scripts" / ("profile_store." + EXT), "bind", "--root"]
+        subprocess.check_output(store + [moved, "--confirmed"])
+        self.assertEqual(self.control("drain")["backlog"], 0)
+        self.assertEqual(self.control("status")["success"], 1)
+        self.assertFalse(self.control("status")["enabled"])
+        subprocess.check_output(store + [self.root, "--confirmed"])
+        self.assertFalse(self.control("close")["enabled"])
+        self.assertFalse((self.run_dir / "approved.txt").exists())
+        self.assertFalse(self.control("resume")["enabled"])
+        self.assertTrue(fragment.exists())
+        self.assertFalse(self.control("unregister")["registered"])
+        self.assertFalse(fragment.exists())
+        self.assertEqual(len((self.run_dir / "calls").read_bytes().splitlines()), 1)
+
+    def test_lifecycle_codex(self):
+        self.lifecycle("codex")
+
+    def test_lifecycle_agy(self):
+        self.lifecycle("agy")
+
+    def test_lifecycle_claude(self):
+        self.lifecycle("claude")
+
     def test_runtime_queue(self):
         self.configure(dispatch="manual")
         self.assertTrue(self.control("register")["registered"])

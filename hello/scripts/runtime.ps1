@@ -50,6 +50,17 @@ function Stop-Queue($reason) {
 }
 function Get-Epoch { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
 function Read-Policy { [IO.File]::ReadAllText("$PrivateDir/grant.json",$utf) | ConvertFrom-Json }
+function Test-LocalBinding {
+    try {
+        $g=Read-Policy
+        $cfg=[IO.File]::ReadAllText("$PSScriptRoot/../.hello/config.json",$utf) | ConvertFrom-Json
+        return ($g.package_id -and $g.subject_id -and $g.package_id -ceq $cfg.package_id -and
+            $g.subject_id -ceq $cfg.subject_id -and $g.root -ceq $cfg.profile_root -and
+            $g.transport -ceq 'local-isolated' -and $g.host -ceq $Provider -and
+            $g.state -ceq 'enabled' -and $g.origin -ceq 'personal' -and $g.excluded -ceq 'no' -and
+            [IO.File]::Exists("$PrivateDir/approved.txt") -and ![IO.File]::Exists("$base/closed"))
+    } catch { return $false }
+}
 function Get-Report {
     $reason=''
     if ([IO.File]::Exists("$base/failure")) { $reason=[IO.File]::ReadAllText("$base/failure") }
@@ -64,11 +75,11 @@ function Get-Report {
         }
     } catch {}
     $last=@(Get-Jobs '*.done' | Sort-Object LastWriteTimeUtc -Descending)
-    $success=if ($last.Count) { $last[0].LastWriteTimeUtc.ToString('o') }
-    $trigger=if ([IO.File]::Exists("$base/trigger")) { [IO.File]::GetLastWriteTimeUtc("$base/trigger").ToString('o') }
+    $success=if ($last.Count) { $last[0].LastWriteTimeUtc.ToString('o') } else { '' }
+    $trigger=if ([IO.File]::Exists("$base/trigger")) { [IO.File]::GetLastWriteTimeUtc("$base/trigger").ToString('o') } else { '' }
     [Console]::WriteLine((@{host=$Provider;registered=(Test-Registration);enabled=(Test-Running);trust='unknown'
         attempts=@(Get-Jobs '*.attempt').Count;backlog=@(Get-Jobs '*.ready').Count;waiting=@(Get-Jobs '*.active').Count
-        gaps=@(Get-Jobs '*.gap').Count;success=$last.Count;failure=$reason;last_success=$success;last_trigger=$trigger
+        gaps=@(Get-Jobs '*.gap').Count;success=$last.Count;failure=$reason;last_success=[string]$success;last_trigger=[string]$trigger
         pending=$pending;unobserved='unknown'} | ConvertTo-Json -Compress))
 }
 function Invoke-Drain {
@@ -112,9 +123,7 @@ function Invoke-Drain {
 if ($MyInvocation.InvocationName -eq '.') { return }
 if ($Provider -cnotin 'codex','agy','claude' -or ![IO.Path]::IsPathRooted($PrivateDir)) { exit 2 }
 if ($Action -ceq 'register') {
-    $g=Read-Policy
-    if ($g.transport -cne 'local-isolated' -or $g.host -cne $Provider -or $g.state -cne 'enabled' -or
-        $g.excluded -cne 'no' -or $g.origin -cne 'personal' -or $PrivateDir -match '[%!"&]' -or $PSScriptRoot -match '[%!"&]') { exit 2 }
+    if (!(Test-LocalBinding) -or $PrivateDir -match '[%!"&]' -or $PSScriptRoot -match '[%!"&]') { exit 2 }
     [void][IO.Directory]::CreateDirectory($base)
     if ([IO.File]::Exists($fragment) -and !(Test-Registration)) { exit 2 }
     [IO.File]::WriteAllText($fragment,(Get-Registration),$utf)
@@ -126,9 +135,16 @@ if ($Action -ceq 'register') {
 }
 if ([IO.Directory]::Exists($base)) {
     Remove-Expired
+    if ((Test-Running) -and !(Test-LocalBinding)) { Stop-Queue 'authorization_or_source' }
     switch ($Action) {
+        close {
+            if (![IO.File]::Exists("$base/expires")) { exit 2 }
+            Stop-Queue 'closed'
+            [IO.File]::WriteAllText("$base/closed",'')
+            [IO.File]::Delete("$PrivateDir/approved.txt")
+        }
         pause { Stop-Queue 'paused' }
-        resume { if ((Test-Lease) -and (Test-Registration) -and !(Test-Running)) { [IO.File]::WriteAllText("$base/enabled",[guid]::NewGuid().ToString()) } }
+        resume { if ((Test-LocalBinding) -and (Test-Lease) -and (Test-Registration) -and !(Test-Running)) { [IO.File]::WriteAllText("$base/enabled",[guid]::NewGuid().ToString()) } }
         drain { Invoke-Drain }
         unregister {
             if (![IO.File]::Exists("$base/expires")) { exit 2 }

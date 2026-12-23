@@ -6,6 +6,23 @@
 
 开发回归使用 Python 标准库 unittest。运行 `python -B -m unittest discover -s tests -v`，可设置 `HELLO_TEST_ADAPTER=ps1` 或 `sh` 在对应平台直接验证原生入口。测试只使用临时安装和虚构资料。
 
+## 1.0.0 安装与交接
+
+[发布清单](package.json)列出完整安装文件。升级只替换清单内的代码、模板和说明，保留安装目录下的 `.hello/`。安装不自动建档或开启 Hook。
+
+1. 原设备停止写入和测试队列。按[存储协议](profile-store-contract.md)执行 `validate`，若有未完成事务先在原安装中恢复。记录资料包、主体和资料版本。
+2. 将完整资料包复制到私有新目录，保留原包作回退点。不要携带安装绑定、临时任务或授权。禁止两端同时编辑副本。
+3. 在新安装核对清单、主体与版本，经本人确认后用 `bind --root <新目录> --confirmed` 绑定，再执行 `validate`。用 `resume` 续访，用 `asof` 核对同一天的状态与证据。换 AI 时按[上下文协议](context-contract.md)提供最少背景。
+4. 回退前停写，保留新副本并核对两边差异。确认后重新绑定原包，复查版本和进度。回退不会合并两边数据。旧版旁路迁移的 `rollback` 另见[档案协议](journal.md)。
+
+## 离线复验
+
+在独立安装根目录运行 `python -B -m unittest discover -s tests -v`。交接用例默认交替使用当前平台原生脚本和 Python。Windows 设置 `HELLO_TEST_WSL` 为已安装的 Ubuntu 发行版名后运行 `python -B -m unittest discover -s tests -p test_release.py -v`，可让 PowerShell、WSL Shell 与 Python 交叉读写同一临时包。未设置时不能据此宣称完成跨系统实测。Python 只用于开发测试和可选入口。
+
+已验证 Windows 和 WSL Ubuntu。macOS 及真实宿主逐轮感知尚未完成验收。[Hook](hooks.md) 仅供本地隔离测试。
+
+## 更新检查
+
 本地版本读取 [release.json](release.json)。更新检查状态与其他 Bryce Skills 共用：`SKILL_DEPENDENCY_HOME/state.json`、`CODEX_HOME/skill-dependencies/state.json`，或用户主目录 `.codex/skill-dependencies/state.json`。
 
 同一 Skill 距离上次检查或尝试不足 24 小时时跳过联网。到期时读取：
@@ -15,4 +32,3 @@ https://raw.githubusercontent.com/bryce-code-world/skills/main/hello/references/
 ```
 
 检查失败或发现新版本时继续当前任务，只在交付时报告。更新必须由用户确认，不自动覆盖 Skill 或个人资料。
-

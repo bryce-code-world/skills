@@ -97,10 +97,16 @@ if [ -f "$base/expires" ] && ! lease; then
     stop_jobs expired
     rm -f "$dir/approved.txt"
 fi
+valid_binding() {
+    [ ! -f "$base/closed" ] && [ -f "$dir/approved.txt" ] && config_data config >/dev/null 2>&1
+}
 case "$3" in
     managed|worker) return 0 ;;
+esac
+if running && ! valid_binding; then stop_jobs authorization_or_source; fi
+case "$3" in
     register)
-        config_data config >/dev/null
+        valid_binding || exit 2
         [ ! -f "$base/expires" ] || lease || exit 2
         mkdir -p "$base"
         if [ -f "$fragment" ]; then registered || exit 2; fi
@@ -109,8 +115,13 @@ case "$3" in
         if [ ! -f "$base/expires" ]; then printf '%s' "$(($(date +%s)+3600))" > "$base/expires"; fi
         if ! running; then printf '%s-%s' "$(date +%s)" "$$" > "$base/enabled"; fi ;;
     pause) stop_jobs paused ;;
+    close)
+        [ -f "$base/expires" ] || exit 2
+        stop_jobs closed
+        : > "$base/closed"
+        rm -f "$dir/approved.txt" ;;
     resume) lease && registered || exit 2
-        if ! running; then printf '%s-%s' "$(date +%s)" "$$" > "$base/enabled"; fi ;;
+        if valid_binding && ! running; then printf '%s-%s' "$(date +%s)" "$$" > "$base/enabled"; fi ;;
     drain) drain ;;
     unregister)
         [ -f "$base/expires" ] || exit 2
