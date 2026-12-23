@@ -10,6 +10,7 @@ function Get-InterviewMatrix {
     $lines=$body.Split("`n")
     if ($lines.Count -ne $expected.Count) { Fail 'Unexpected matrix layout. Review before updating.' }
     $states=[ordered]@{}
+    $map=@(); $verify=@()
     $ready=$true; $complete=$true; $changed=$false
     for ($i=0;$i -lt $lines.Count;$i++) {
         if ($expected[$i] -cnotmatch '^\| ([a-z.-]+|[0-9]{2}\.[0-9]{2}) \| ') {
@@ -49,6 +50,10 @@ function Get-InterviewMatrix {
             $lines[$i]=$cells -join ' | '; $changed=$true
         }
         $states.Add($key,$status)
+        $map+="- $key · $($cells[1]) · $status · $proof"
+        if ($status -cin 'stale','conflicted','partial','unknown','signals_only' -or
+            ($status -ceq 'not_started' -and $cells[2] -ceq '基线必答' -and
+                ($op -cne 'revisit' -or $q.trigger -ceq 'first'))) { $verify+=$key }
         if ($status -cnotin 'confirmed_minimum','deepened','not_applicable') {
             $complete=$false
             if ($cells[2] -ceq '基线必答' -and $status -cne 'declined') { $ready=$false }
@@ -58,7 +63,18 @@ function Get-InterviewMatrix {
     if ($op -ceq 'mark' -and $states.Keys -cnotcontains $id) { Fail 'Unknown topic or domain.' }
     if ($op -ceq 'coverage') {
         $reply.states=$states; $reply.baseline_ready=$ready; $reply.coverage_complete=$complete
-    } elseif ($changed) { [void](Add-Change $MatrixFile (($lines -join "`n")+"`n")) }
+    } elseif ($op -ceq 'revisit') {
+        $reply.verify=$verify
+    } else {
+        Set-View '个人信息版图.md' $map
+        $todo=@($rows.Values | Where-Object status -ceq pending | ForEach-Object { $_.id })
+        $recent=@($rows.Values | Where-Object { $_.status -ceq 'accepted' -and $_.origin } | ForEach-Object { $_.id })
+        Set-View '09-档案管理/01-访谈与回访/回访计划.md' @(
+            "- 首次及季度复核 · $($verify -join ' ')"
+            "- 待确认 · $($todo -join ' ')"
+            "- 重大变化 · $($recent -join ' ')")
+    }
+    if ($changed -and $op -cnotin 'coverage','revisit') { [void](Add-Change $MatrixFile (($lines -join "`n")+"`n")) }
 }
 function Set-InterviewCursor($Focus,$Count,$PromptText) {
     $state.progress_version++
@@ -105,6 +121,42 @@ function Close-SourceExplorations {
         if ($body -cmatch '(?m)^来源 (S-[a-zA-Z0-9_-]+) (S-[a-zA-Z0-9_-]+)$' -and
             ($id -ceq $Matches[1] -or $id -ceq $Matches[2]) -and $body -cnotmatch '(?m)^状态 (denied|stale) ') {
             [void](Add-Change ($file.Substring($root.Length+1).Replace('\','/')) ($body+"状态 stale $now`n"))
+        }
+    }
+}
+
+function Get-FollowUp {
+    if ($op -ceq 'revisit') {
+        if ($q.trigger -cnotin 'first','quarterly','major') { Fail 'Invalid trigger.' }
+        Get-InterviewMatrix
+        $reply.trigger=$q.trigger
+        if ($q.PSObject.Properties['since']) {
+            if (!(Test-HistoryDay $q.since)) { Fail 'Invalid review date.' }
+            $months=switch ($q.trigger) { first {1} quarterly {3} major {0} }
+            $reply.due=[datetime]::ParseExact($q.since,'yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture).AddMonths($months).ToString('yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture)
+        }
+        $reply.pending=@($rows.Values | Where-Object status -ceq pending | ForEach-Object { $_.id })
+        $reply.changes=@($active.Values | Where-Object origin | ForEach-Object { $_.id })
+        return
+    }
+    Need-Fields $q 'id package_id owner audience purpose expires'
+    $audience=if ($op -ceq 'brief') { 'local-ai' } else { 'self' }
+    $item=$active[$id]
+    if ($q.package_id -cne $cfg.package_id -or $q.owner -cne $cfg.subject_id -or $q.audience -cne $audience -or
+        !(Test-HistoryDay $q.expires) -or $q.expires -le $now.Substring(0,10) -or !$item -or
+        $item.entity -cne $id -or $item.scope -cne 'context' -or $item.sensitivity -cne 'low' -or
+        $rows[$item.source].status -cne 'active' -or $rows[$item.source].scope -cne 'context' -or
+        ((Test-HistoryDay $item.occurred) -and $item.occurred -gt $now.Substring(0,10))) { Fail 'Not authorized.' }
+    foreach ($name in 'id','package_id','owner','audience','purpose','expires') { $reply[$name]=$q.$name }
+    foreach ($name in 'text','source','confirmed','occurred') { $reply[$name]=$item.$name }
+    $reply.candidate=$item.id
+    $reply.generated=$now
+    $reply.limit='限本次用途，资料版本或授权变更即失效，禁止转发'
+    if ($op -ceq 'reflection' -and $item.origin) {
+        $old=$rows[$rows[$item.origin].previous]
+        if ($old.status -ceq 'historical' -and $old.scope -ceq 'context' -and $old.sensitivity -ceq 'low' -and
+            $rows[$old.source].status -ceq 'active' -and $rows[$old.source].scope -ceq 'context') {
+            $reply.before=$old.text; $reply.until=$old.until; $reply.before_source=$old.source
         }
     }
 }

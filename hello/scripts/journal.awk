@@ -141,7 +141,7 @@ function propose(  id,s,t,e,p,prev,i,n,keys) {
     historyProposal(id,prev)
 }
 function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,dirty,info) {
-    if(invalidCount) matrix()
+    if(op~/^(accept|withdraw|propose|extract|reject|defer)$/) matrix()
     all="{"
     for(i=1;i<=count;i++) {
         x=ids[i]
@@ -149,8 +149,9 @@ function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,d
         line="- " x " · " row[x,"path"] "\n"
         if(row[x,"status"]=="pending") inbox=inbox line
         if(x~/^S-/) sources=sources "- " x " · " row[x,"path"] " · " row[x,"status"] " · " row[x,"scope"] "\n"
+        if(row[x,"status"]~/^(accepted|historical)$/ && row[x,"origin"]!="") addEvent(x,"- " x " · " row[x,"entity"] " · " row[x,"text"] "\n")
         if(row[x,"status"]=="accepted") {
-            if(row[x,"entity"]~/^CL-/) overview=overview line
+            if(row[x,"entity"]~/^CL-/) overview=overview substr(line,1,length(line)-1) " · " row[x,"text"] " · 起始 " row[x,"occurred"] "\n"
             else addEvent(x,line)
         }
     }
@@ -240,6 +241,8 @@ BEGIN {
         }
     }
     if(op!="plan" && (q["version"]!=pv || q["progress"]!=cv)) error("Version conflict")
+    if(op=="revisit") matrix()
+    if(op=="brief" || op=="reflection") brief()
     if(op=="turn") {
         p="06-访谈记录/" substr(q["session"],1,4) "/" q["session"] "/" q["turn"] ".md"
         if(p in files) error("Turn exists")

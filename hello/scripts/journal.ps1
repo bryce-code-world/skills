@@ -23,7 +23,7 @@ function Need-Fields($Object,[string]$Names) {
 }
 function Get-JournalPath($Rel) {
     if ($Rel -match '(^/|[:\\"\x00-\x1f]|(^|/)\.{1,2}(/|$)|[. ](/|$))' -or
-        $Rel -cnotmatch '^(07-认知探索/0[3456]-[^/]+/X-[0-9]+-对照\.md$|0[1-6]-|08-应用成果/.+/说明\.md$|09-档案管理/0[123]-|09-档案管理/04-资料包管理/state\.json$|个人全景档案\.md$|人生时间线\.md$)') {
+        $Rel -cnotmatch '^(07-认知探索/0[3456]-[^/]+/X-[0-9]+-对照\.md$|0[1-6]-|08-应用成果/.+/说明\.md$|09-档案管理/0[123]-|09-档案管理/04-资料包管理/state\.json$|个人信息版图\.md$|个人全景档案\.md$|人生时间线\.md$)') {
         Fail 'Unsafe journal destination.'
     }
     $p = $root
@@ -276,6 +276,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             }
         }
         if (!$read -and ([string]$q.version -cne [string]$state.profile_version -or [string]$q.progress -cne [string]$state.progress_version)) { Fail 'Version conflict.' }
+        if ($op -cin 'brief','reflection','revisit') { Get-FollowUp; return $reply }
         $changes=[Collections.Generic.List[string]]::new()
         [void][IO.Directory]::CreateDirectory($stage)
         $invalid=@()
@@ -383,8 +384,8 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             default { Fail 'Unknown operation.' }
         }
         if ($reason -and $rows[$id]) { $rows[$id] | Add-Member -Force NoteProperty reason $reason }
+        if ($op -cin 'accept','withdraw','propose','extract','reject','defer') { Get-InterviewMatrix }
         if ($invalid.Count) {
-            Get-InterviewMatrix
             foreach ($file in [IO.Directory]::EnumerateFiles((Join-Path $root '08-应用成果'),'说明.md','AllDirectories')) {
                 $body=Read-Text $file
                 if ($invalid | Where-Object { $body -cmatch ('(?<![a-zA-Z0-9_-])'+[regex]::Escape($_)+'(?![a-zA-Z0-9_-])') }) {
@@ -399,8 +400,13 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             $line="- $($row.id) · $($row.path)"
             if ($row.status -ceq 'pending') { $inbox+=$line }
             if ($row.id.StartsWith('S-')) { $sources+="$line · $($row.status) · $($row.scope)" }
+            if ($row.status -cin 'accepted','historical' -and $row.origin) {
+                $timeline+="$($row.occurred) · $($row.id) · $($row.entity) · $($row.text)"
+            }
             if ($row.status -ceq 'accepted') {
-                if ($row.entity.StartsWith('CL-')) { $overview+=$line } else { $timeline+="$($row.occurred) · $($line.Substring(2))" }
+                if ($row.entity.StartsWith('CL-')) {
+                    $overview+="$line · $($row.text) · 起始 $($row.occurred)"
+                } else { $timeline+="$($row.occurred) · $($line.Substring(2))" }
             }
         }
         if ($op -cin 'extract','withdraw','reject','accept') { Write-Checks }

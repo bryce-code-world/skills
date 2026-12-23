@@ -91,6 +91,69 @@ class Journal(unittest.TestCase):
                   evidence="体重68 kg", occurred="")
     checks = Path("09-档案管理/02-审核与核实/未知与冲突.md")
 
+    def test_revisit_brief_scope(self):
+        self.call("turn", **dict(TURN, text="我会画工程图，还在学习渲染。"))
+        self.approve(dict(ITEM, text="会画工程图，还在学习渲染", occurred="2022-08-01"))
+        self.approve(dict(ITEM, id="C-2", entity="CL-2", scope="private", text="未授权经历",
+                          title="私有资料", occurred="2022-08-01"))
+        self.approve(dict(ITEM, id="C-3", entity="CL-3", sensitivity="high", text="敏感资料",
+                          title="敏感记录", occurred="2022-08-01"))
+        cfg = json.loads((self.app / ".hello/config.json").read_bytes())
+        args = dict(package_id=cfg["package_id"], owner=cfg["subject_id"], audience="local-ai",
+                    purpose="安排绘图练习", expires="2099-01-01")
+        brief = self.call("brief", id="CL-1", **args)
+        self.assertEqual(brief["source"], SOURCE)
+        self.assertEqual(brief["profile_version"], self.version)
+        self.assertIn("学习渲染", brief["text"])
+        for key in ("limit", "confirmed", "purpose", "audience", "expires"):
+            self.assertTrue(brief[key])
+        for entity, secret in [("CL-2", "未授权经历"), ("CL-3", "敏感资料")]:
+            self.assertNotIn(secret, str(brief))
+            self.call("brief", id=entity, ok=False, **args)
+
+    def test_revisit_calendar(self):
+        first = self.call("revisit", trigger="first", since="2024-01-31")
+        self.assertEqual(first["due"], "2024-02-29")
+        self.assertIn("situation", first["verify"])
+        quarter = self.call("revisit", trigger="quarterly", since="2024-11-30")
+        self.assertEqual(quarter["due"], "2025-02-28")
+        self.call("revisit", trigger="quarterly", since="2025-02-29", ok=False)
+        self.call("revisit", trigger="other", ok=False)
+
+    def test_revisit(self):
+        self.call("turn", **TURN)
+        self.approve(dict(ITEM, occurred="2020-01-01"))
+        self.call("mark", id="values", status="confirmed_minimum", evidence="C-1")
+        self.call("propose", **dict(ITEM, id="C-2", previous="C-1", kind="cognition",
+                                    occurred="2021-02-01", text="优先学习"))
+        self.assertIn("C-2", self.call("revisit", trigger="first")["pending"])
+        self.call("accept", id="C-2", previous="C-1", review=self.call("preview", id="C-2")["review"])
+        self.assertIn("values", self.call("revisit", trigger="quarterly")["verify"])
+        self.assertIn("C-2", self.call("revisit", trigger="major")["changes"])
+        self.approve(dict(ITEM, id="C-3", previous="C-2", occurred="2021-02-02", text="优先阅读"))
+        for name, value in [("个人全景档案", "优先阅读"), ("人生时间线", "2021-02-02"),
+                            ("个人信息版图", "values"), ("09-档案管理/01-访谈与回访/回访计划", "C-3")]:
+            body = (self.root / (name + ".md")).read_text(encoding="utf8")
+            self.assertIn(value, body)
+            self.assertNotIn("优先学习", body)
+        self.assertIn("stale", (self.root / "个人信息版图.md").read_text(encoding="utf8"))
+        cfg = json.loads((self.app / ".hello/config.json").read_bytes())
+        args = dict(id="CL-1", package_id=cfg["package_id"], owner=cfg["subject_id"],
+                    audience="local-ai", purpose="练习", expires="2099-01-01")
+        before = snapshot(self.root)
+        brief = self.call("brief", **args)
+        self.assertEqual(brief["text"], "优先阅读")
+        self.assertEqual(brief["candidate"], "C-3")
+        self.assertNotIn(TURN["text"], str(brief))
+        self.assertEqual(self.call("reflection", **dict(args, audience="self"))["before"], "甲")
+        for bad in [dict(owner="other"), dict(expires="2001-01-01"), dict(version=1), dict(audience="public")]:
+            self.call("brief", ok=False, **dict(args, **bad))
+        self.call("brief", ok=False, authorize=False, **args)
+        self.assertEqual(snapshot(self.root), before)
+        self.call("withdraw", id="CL-1", reason="撤回")
+        self.call("brief", ok=False, **args)
+        self.assertNotIn("优先阅读", (self.root / "个人全景档案.md").read_text(encoding="utf8"))
+
     def test_extract_validation(self):
         before = snapshot(self.root)
         for bad in [None, {}, "bad", [dict(self.metric, entity="CL-1")],

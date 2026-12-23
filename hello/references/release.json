@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "skill": "hello",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "source": "https://github.com/bryce-code-world/skills",
   "ref": "main",
   "path": "hello"

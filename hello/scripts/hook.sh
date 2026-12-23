@@ -4,13 +4,24 @@ set -eu
 umask 077
 export LC_ALL=C
 exec 2>/dev/null
-trap 'exit 0' EXIT
+mode_arg=${3:-}
+rc=1
+finish() {
+    if [ "$mode_arg" = worker ]; then exit "$rc"; fi
+    exit 0
+}
+trap finish EXIT
 [ -z "${HELLO_INTERNAL:-}" ] || exit
 host=$1 dir=$2
 case "$host" in codex|agy|claude) ;; *) exit ;; esac
 case "$dir" in /*) ;; *) exit ;; esac
 app=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 store="$app/scripts/profile_store.sh"
+if [ -n "$mode_arg" ]; then
+    case "$mode_arg" in worker|managed) ;; *) exit ;; esac
+    . "$app/scripts/runtime.sh"
+    running || exit
+fi
 parse() {
     mode=$1
     shift
@@ -31,17 +42,33 @@ cli=$(printf '%s\n' "$config" | sed -n '1p')
 root=$(printf '%s\n' "$config" | sed -n '2p')
 [ "$(dirname "$cli")" = "$dir" ] && [ -x "$cli" ] && [ -n "$root" ] || exit
 versions=$(status)
-meta=$(parse event)
+session=$(printf '%s\n' "$config" | sed -n '3p')
+dispatch=$(printf '%s\n' "$config" | sed -n '4p')
+limit=$(printf '%s\n' "$config" | sed -n '5p')
+if [ "$mode_arg" = worker ]; then
+    [ "$session" = "$4" ] || exit
+    meta="Stop $4 $5"
+else meta=$(parse event); fi
 stamp=$(seal)
 [ "${#stamp}" = 128 ] || exit
 read -r event sid turn <<EOF
 $meta
 EOF
 prefix="$dir/$host-$sid"
+if [ -n "$mode_arg" ]; then
+    prefix="$base/$sid"
+    epoch=$(cat "$base/enabled")
+    stamp="$stamp$epoch"
+    if [ "$mode_arg" = managed ]; then date -u +%FT%TZ > "$base/trigger"; fi
+fi
 slot="$prefix.active"
 case "$event" in
-    cancel) rm -f "$slot"; exit ;;
+    cancel) if [ -n "$mode_arg" ]; then gap "$slot" interrupted; else rm -f "$slot"; fi; exit ;;
     UserPromptSubmit)
+        if [ -n "$mode_arg" ]; then
+            for ext in ready done gap; do [ ! -f "$prefix.$turn.$ext" ] || exit; done
+            if [ -f "$slot" ] && [ "$(cat "$slot")" != "$turn $stamp" ]; then gap "$slot" missing_stop; fi
+        fi
         [ ! -f "$prefix.$turn.claim" ] || exit
         printf '%s %s\n' "$turn" "$stamp" > "$slot.$$"
         mv "$slot.$$" "$slot"
@@ -49,16 +76,26 @@ case "$event" in
     Stop) ;;
     *) exit ;;
 esac
+if [ "$mode_arg" = worker ]; then slot="$prefix.$turn.ready"; fi
 read -r pending signature < "$slot"
 [ "$host" != agy ] || turn=$pending
 case "$turn" in ''|*[!a-zA-Z0-9_-]*) exit ;; esac
 [ "$turn" = "$pending" ] && [ "$signature" = "$stamp" ] || exit
 work="$prefix.$turn"
-ln "$slot" "$work.claim" || exit
-rm -f "$slot"
+case "$mode_arg" in
+    managed)
+        ln "$slot" "$work.ready" || exit
+        rm -f "$slot"
+        if [ "$dispatch" != manual ]; then
+            nohup sh "$app/scripts/runtime.sh" "$host" "$dir" drain </dev/null >/dev/null 2>&1 &
+        fi
+        exit ;;
+    worker) ;;
+    *) ln "$slot" "$work.claim" || exit; rm -f "$slot" ;;
+esac
 mkdir "$work"
 cd "$work"
-trap 'rm -f "$work/request.json"; rmdir "$work" || :; exit 0' EXIT
+trap 'rm -f "$work/request.json" "$work/timeout"; rmdir "$work" || :; finish' EXIT
 schema="$app/assets/extraction.schema.json"
 case "$host" in
     codex) set -- exec --ephemeral --ignore-user-config --sandbox read-only --skip-git-repo-check --output-schema "$schema" - ;;
@@ -69,12 +106,39 @@ message=$({
     sed -n '/^>/p' "$app/references/extraction.md"
     sed -n '/^| [0-9][0-9]\.[0-9][0-9] /p' "$app/assets/profile-templates/target-package/主题覆盖矩阵.md"
 } | parse message)
-[ "$stamp" = "$(seal)" ] && [ "$versions" = "$(status)" ] || exit
-result=$(printf '%s\n' "$message" | HELLO_INTERNAL=1 "$cli" "$@")
+authorized() {
+    if [ "$mode_arg" = worker ]; then
+        running && [ -f "$slot" ] && [ "$stamp" = "$(seal)$(cat "$base/enabled")" ] || return 1
+    else [ "$stamp" = "$(seal)" ] || return 1; fi
+    [ "$versions" = "$(status)" ]
+}
+extract() {
+    HELLO_INTERNAL=1 "$cli" "$@" <&3 &
+    child=$!
+    (sleep "$limit"; if kill -0 "$child" 2>/dev/null; then
+        : > "$work/timeout"; kill -KILL "$child" 2>/dev/null || :
+    fi) </dev/null >/dev/null 2>&1 3<&- &
+    timer=$!
+    code=0
+    wait "$child" || code=$?
+    kill "$timer" 2>/dev/null || :
+    if [ -f "$work/timeout" ]; then return 124; fi
+    return "$code"
+}
+authorized || exit
+result=$(printf '%s\n' "$message" | extract "$@" 3<&0) || {
+    code=$?
+    case "$code" in 75|124) rc=$code ;; *) rc=65 ;; esac
+    exit
+}
 if [ "$host" = agy ]; then result=$(printf '%s\n' "$result" | tail -n 1); fi
 read -r pv pr <<EOF
 $versions
 EOF
-[ "$stamp" = "$(seal)" ] && [ "$versions" = "$(status)" ] || exit
+authorized || exit
+rc=65
 printf '%s\n' "$result" | parse request -v pv="$pv" -v pr="$pr" -v locator="$host/$sid/$turn" > request.json
-sh "$store" journal --root "$root" --input "$work/request.json" --confirmed >/dev/null
+if [ -s request.json ]; then
+    sh "$store" journal --root "$root" --input "$work/request.json" --confirmed >/dev/null
+fi
+rc=0

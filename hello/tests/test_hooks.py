@@ -1,6 +1,7 @@
 """Offline contract tests. All bindings, providers and input are disposable."""
 import json
 import os
+import time
 from pathlib import Path
 import shutil
 import subprocess
@@ -38,6 +39,8 @@ if ($env:HELLO_INTERNAL -ne '1') {exit 2}
 [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 [IO.File]::AppendAllText("$PSScriptRoot/calls", ($args -join ' ') + [Environment]::NewLine)
 [IO.File]::WriteAllText("$PSScriptRoot/input", [Console]::In.ReadToEnd())
+if (Test-Path "$PSScriptRoot/transient") { Remove-Item -LiteralPath "$PSScriptRoot/transient"; exit 75 }
+if (Test-Path "$PSScriptRoot/slow") { Start-Sleep -Seconds 12 }
 if (Test-Path "$PSScriptRoot/revoke") { [IO.File]::WriteAllText("$PSScriptRoot/grant.json", '{}') }
 [Console]::Write([IO.File]::ReadAllText("$PSScriptRoot/result"))
 """ if WIN else """#!/bin/sh
@@ -46,6 +49,8 @@ set -eu
 d=$(dirname "$0")
 printf '%s\\n' "$*" >> "$d/calls"
 cat > "$d/input"
+if [ -f "$d/transient" ]; then rm "$d/transient"; exit 75; fi
+if [ -f "$d/slow" ]; then exec sleep 12; fi
 if [ -f "$d/revoke" ]; then echo '{}' > "$d/grant.json"; fi
 cat "$d/result"
 """, encoding="utf8")
@@ -80,13 +85,133 @@ cat "$d/result"
                 event.update(prompt=text)
         event.update(cwd=str(self.base))
         event.update(changes)
-        r = subprocess.run(RUN + [self.app / "scripts" / ("hook." + EXT), host, self.run_dir],
+        r = subprocess.run(RUN + [self.app / "scripts" / ("hook." + EXT), host, self.run_dir, *getattr(self, "managed", [])],
                            input=json.dumps(event, ensure_ascii=False).encode(), capture_output=True,
                            env=dict(os.environ, HELLO_INTERNAL=internal), timeout=60, cwd=self.base)
         self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (0, b"", b""), r)
 
     def rows(self):
         return json.loads((self.root / "09-档案管理/02-审核与核实/候选处置索引.json").read_bytes())
+
+    def control(self, action):
+        self.managed = ["managed"]
+        result = subprocess.check_output(RUN + [self.app / "scripts" / ("runtime." + EXT),
+                                                self.policy["host"], self.run_dir, action], timeout=50)
+        self.assertNotIn(TEXT.encode(), result)
+        return json.loads(result)
+
+    def test_runtime_queue(self):
+        self.configure(dispatch="manual")
+        self.assertTrue(self.control("register")["registered"])
+        self.event()
+        self.event("Stop")
+        self.event("Stop")
+        self.assertEqual(self.control("status")["backlog"], 1)
+        self.assertFalse((self.run_dir / "calls").exists())
+        (self.run_dir / "transient").touch()
+        info = self.control("drain")
+        self.assertEqual(info["success"], 1, info)
+        self.assertEqual(info["attempts"], 2)
+        self.assertGreater(info["pending"], 0)
+        self.event()
+        self.event("Stop")
+        self.event(turn=2, internal="1")
+        self.event("Stop", turn=2)
+        self.assertEqual(self.control("drain")["attempts"], 2)
+        self.assertEqual(len((self.run_dir / "calls").read_bytes().splitlines()), 2)
+        self.assertTrue(self.control("status")["last_success"])
+        self.assertFalse(self.control("unregister")["registered"])
+        self.assertFalse((self.run_dir / "approved.txt").exists())
+
+    def test_runtime_gaps(self):
+        self.configure(dispatch="manual")
+        self.control("register")
+        self.event()
+        self.event(turn=2)
+        self.event("Interrupt", turn=2)
+        self.event(turn=3)
+        self.event("Stop", turn=3)
+        self.control("pause")
+        self.event(turn=4)
+        self.control("resume")
+        self.event("Stop", turn=4)
+        self.event(turn=5)
+        self.event("Stop", turn=5)
+        self.configure(revision="new")
+        info = self.control("drain")
+        self.assertGreaterEqual(info["gaps"], 4, info)
+        self.assertEqual(info["backlog"], 0)
+        self.assertFalse((self.run_dir / "calls").exists())
+        self.event(turn=6)
+        self.event("Stop", turn=6)
+        (self.app / ".hello/config.json").unlink()
+        self.assertGreaterEqual(self.control("drain")["gaps"], 5)
+        self.assertFalse((self.run_dir / "calls").exists())
+
+    def test_runtime_timeout(self):
+        self.configure(dispatch="manual", timeout=2)
+        self.control("register")
+        (self.run_dir / "slow").touch()
+        self.event()
+        self.event("Stop")
+        info = self.control("drain")
+        self.assertEqual(info["attempts"], 2, info)
+        self.assertEqual(info["failure"], "timeout")
+        self.assertEqual(self.rows(), {})
+        self.assertEqual(info["gaps"], 1)
+        self.assertFalse(list(self.run_dir.rglob("request.json")))
+
+    def test_runtime_cleanup(self):
+        self.configure(host="claude", dispatch="manual")
+        self.control("register")
+        self.event()
+        self.event("Stop")
+        queue = self.run_dir / "hello-claude"
+        self.assertNotIn(TEXT.encode(), b"".join(f.read_bytes() for f in queue.iterdir() if f.is_file()))
+        (queue / "expires").write_text("1", encoding="ascii")
+        info = self.control("drain")
+        self.assertFalse(info["enabled"])
+        self.assertEqual(info["failure"], "expired")
+        self.assertFalse((self.run_dir / "approved.txt").exists())
+        self.assertFalse((self.run_dir / "calls").exists())
+        (queue / "hooks.json").write_bytes(b"{}")
+        self.assertFalse(self.control("status")["registered"])
+        self.control("unregister")
+        self.assertEqual((queue / "hooks.json").read_bytes(), b"{}")
+
+    def test_runtime_recovery(self):
+        self.configure(host="agy", dispatch="manual")
+        self.control("register")
+        self.event()
+        queue = self.run_dir / "hello-agy"
+        os.utime(queue / "a.active", (1, 1))
+        self.assertEqual(self.control("drain")["failure"], "missing_stop")
+        self.event(turn=2)
+        self.event("Stop", turn=2)
+        job = queue / "a.2"
+        job.mkdir()
+        (job / "request.json").write_text("interrupted", encoding="ascii")
+        if not WIN:
+            lock = queue / "worker.lock"
+            lock.mkdir()
+            (lock / "pid").write_text("999999999", encoding="ascii")
+        info = self.control("drain")
+        self.assertEqual(info["success"], 1, info)
+        self.assertEqual(info["backlog"], 0)
+        self.assertFalse(job.exists())
+        self.assertIn("agy/a/2", str(self.rows()))
+
+    def test_runtime_async(self):
+        self.control("register")
+        self.event()
+        self.event("Stop")
+        for _ in range(30):
+            info = self.control("status")
+            if info["success"]:
+                break
+            time.sleep(.4)
+        self.assertEqual(info["success"], 1, info)
+        self.assertIn("codex/a/1", str(self.rows()))
 
     def test_hook_sessions(self):
         for host, flag in [("codex", "--ephemeral"), ("agy", "--disable-slash-commands"),

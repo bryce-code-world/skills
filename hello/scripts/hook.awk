@@ -64,6 +64,8 @@ function grant() {
     cli=field("cli"); root=field("root"); sid=field("session"); cwd=field("cwd")
     pkg=field("package_id"); subject=field("subject_id")
     require(cli~/^\// && root~/^\// && cwd~/^\// && sid~/^[a-zA-Z0-9_-]+$/ && length(sid)<=100 && pkg && subject)
+    dispatch=field("dispatch")
+    limit=raw[SUBSEP "timeout"]; if(limit!~/^([1-9]|[12][0-9]|30)$/) limit=15
     parse(readfile(app "/.hello/config.json"))
     require(field("profile_root")==root && field("package_id")==pkg && field("subject_id")==subject)
 }
@@ -103,12 +105,30 @@ function request(   p,a) {
         p=SUBSEP "structured_output"
     }
     a=p SUBSEP "candidates"
-    require(size[p]==1 && substr(raw[a],1,1)=="[" && size[a]>0 && size[a]<=32)
+    require(size[p]==1 && substr(raw[a],1,1)=="[" && size[a]<=32)
+    if (!size[a]) exit
     printf "{\"op\":\"extract\",\"version\":%d,\"progress\":%d,\"medium\":\"chat\",\"quality\":\"personal\",\"locator\":\"%s\",\"excerpt\":%s,\"candidates\":%s}\n",pv,pr,locator,approved,raw[a]
 }
 BEGIN {
+    if (mode=="registration") {
+        require(app !~ /['\r\n]/ && dir !~ /['\r\n]/)
+        cmd=encode("sh '" app "/scripts/hook.sh' " host " '" dir "' managed")
+        n=split(host=="agy"?"PreInvocation Stop":(host=="claude"?"UserPromptSubmit Stop StopFailure":"UserPromptSubmit Stop Interrupt"),ev," ")
+        printf "{\"hooks\":{"
+        for(j=1;j<=n;j++) printf "%s\"%s\":[{\"hooks\":[{\"type\":\"command\",\"command\":%s}]}]",(j==1?"":","),ev[j],cmd
+        print "}}"; exit
+    }
     grant()
-    if (mode=="config") { print cli; print root; exit }
+    if (mode=="pending") {
+        parse(readfile(root "/09-档案管理/02-审核与核实/候选处置索引.json"))
+        for(k in raw) if(split(k,path,SUBSEP)==3 && path[3]=="status" && raw[k]=="\"pending\"") total++
+        print total+0; exit
+    }
+    if (mode=="config") {
+        print cli; print root; print sid
+        print dispatch=="manual"?"manual":"async"
+        print limit; exit
+    }
     if (mode=="status") {
         parse(readfile("/dev/stdin"))
         require(raw[SUBSEP "ok"]=="true" && field("package_id")==pkg && field("subject_id")==subject &&

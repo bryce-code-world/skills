@@ -1,11 +1,12 @@
-﻿# Disposable, trusted local harness only. No registration or online provider selection.
-param([string]$Provider,[string]$PrivateDir)
+﻿# Disposable, trusted local harness only. Registration is confined to runtime.ps1 test fragments.
+param([string]$Provider,[string]$PrivateDir,[string]$Mode,[string]$JobSession,[string]$JobTurn)
 $ErrorActionPreference = 'Stop'
 $utf = [Text.UTF8Encoding]::new($false,$true)
 [Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = $utf
 $install = Split-Path $PSScriptRoot -Parent
 function Read-ObjectFile($path) { [IO.File]::ReadAllText($path,$utf) | ConvertFrom-Json }
 function Test-Grant {
+    if ($Mode -eq 'worker' -and (!(Test-Running) -or ![IO.File]::Exists("$base/$JobSession.$JobTurn.ready"))) { return $false }
     if ($approved -and !$approved.Equals([IO.File]::ReadAllText("$PrivateDir/approved.txt",$utf))) { return $false }
     if ([IO.File]::ReadAllText("$PrivateDir/grant.json",$utf) -cne $rawGrant) { return $false }
     $cfg = Read-ObjectFile "$install/.hello/config.json"
@@ -41,10 +42,28 @@ function Invoke-LocalExtractor {
     try {
         $env:HELLO_FLAGS = ConvertTo-Json -InputObject $options -Compress
         $env:HELLO_CLI = $g.cli
-        $options = @('-NoProfile','-ExecutionPolicy','Bypass','-Command','$flags = $env:HELLO_FLAGS | ConvertFrom-Json; & $env:HELLO_CLI @flags')
-        $exe = "$PSHOME/powershell.exe"
-        $out = $message | & $exe @options 2>$null
-        if ($LASTEXITCODE -or !$out) { return }
+        $start=[Diagnostics.ProcessStartInfo]::new("$PSHOME/powershell.exe",('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSScriptRoot+'\hook.ps1" '+$Provider+' "'+$PrivateDir+'" invoke'))
+        $start.UseShellExecute=$false; $start.CreateNoWindow=$true; $start.WorkingDirectory=$work
+        $start.RedirectStandardInput=$start.RedirectStandardOutput=$start.RedirectStandardError=$true
+        $start.StandardOutputEncoding=$utf
+        $proc=[Diagnostics.Process]::Start($start)
+        try {
+            $outputTask=$proc.StandardOutput.ReadToEndAsync()
+            $errors=$proc.StandardError.ReadToEndAsync()
+            $bytes=$utf.GetBytes($message)
+            $writing=$proc.StandardInput.BaseStream.WriteAsync($bytes,0,$bytes.Length)
+            if ($writing.Wait(5000)) { $proc.StandardInput.Close() }
+            $timeout=if ([string]$g.timeout -match '^([1-9]|[12][0-9]|30)$') { [int]$g.timeout } else { 15 }
+            if (!$proc.WaitForExit($timeout*1000)) {
+                $script:outcome=124
+                & "$env:SystemRoot/System32/taskkill.exe" /PID $proc.Id /T /F *> $null
+                return
+            }
+            if ($proc.ExitCode -eq 75) { $script:outcome=75; return }
+            $script:outcome=65
+            if ($proc.ExitCode -or !$outputTask.Wait(1000)) { return }
+            $out=$outputTask.Result.Trim() -split '\r?\n'
+        } finally { $proc.Dispose() }
         if ($Provider -eq 'agy') {
             $response = @($out)[-1] | ConvertFrom-Json
             if ($response.event -cne 'result') { return }
@@ -54,12 +73,21 @@ function Invoke-LocalExtractor {
             $response = $response.structured_output
         }
         if ($response -is [PSCustomObject] -and ($response.PSObject.Properties.Name -join ',') -ceq 'candidates' -and
-            $response.candidates -is [array] -and $response.candidates.Count -in (1..32)) { return $response }
+            $response.candidates -is [array] -and $response.candidates.Count -le 32) {
+            if (!$response.candidates.Count) { $script:outcome=0; return }
+            return $response
+        }
     } finally { Pop-Location }
 }
 function Invoke-HelloHook {
     if ($env:HELLO_INTERNAL -or $Provider -cnotin 'agy','codex','claude' -or ![IO.Path]::IsPathRooted($PrivateDir)) { return }
     $PrivateDir = [IO.Path]::GetFullPath($PrivateDir).TrimEnd([char]92)
+    if ($Mode) {
+        if ($Mode -cnotin 'managed','worker') { return }
+        . "$PSScriptRoot/runtime.ps1" $Provider $PrivateDir
+        Remove-Expired
+        if (!(Test-Running)) { return }
+    }
     $approved = $null
     $rawGrant = [IO.File]::ReadAllText("$PrivateDir/grant.json",$utf)
     $g = $rawGrant | ConvertFrom-Json
@@ -68,54 +96,76 @@ function Invoke-HelloHook {
         $g.revision -cnotmatch '^[A-Za-z0-9_-]{1,64}$' -or ![IO.Path]::IsPathRooted($g.cli) -or
         [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($g.cli)) -cne $PrivateDir -or
         [IO.Path]::GetExtension($g.cli) -cne '.ps1' -or ![IO.File]::Exists($g.cli) -or !(Test-Grant)) { return }
-    $e = [Console]::In.ReadToEnd() | ConvertFrom-Json
-    if ($e.cwd -cne $g.cwd -or $e.agent_id -or $e.agent_type -or $e.agentId -or
-        ($e.role -and $e.role -cne 'user') -or ($e.source -and $e.source -cne 'user')) { return }
-    if ($Provider -eq 'agy') {
-        $sid = $e.conversationId
-        if ($sid -cne $e.rootConversationId) { return }
-        $kind = $e.hookEventName
-        $turn = [string]$e.initialNumSteps
-        if ($kind -ceq 'PreInvocation') {
-            if ([string]$e.invocationNum -cne '0' -or $turn -notmatch '^\d+$') { return }
-            $kind = 'UserPromptSubmit'
-        } elseif ($kind -ceq 'UserPromptSubmit') { return }
+    if ($Mode -eq 'worker') {
+        if ($JobSession -cne $g.session -or $JobTurn -cnotmatch '^[a-zA-Z0-9_-]{1,100}$') { return }
+        $sid=$JobSession; $turn=$JobTurn; $kind='Stop'
     } else {
-        $sid = $e.session_id
-        $kind = $e.hook_event_name
-        $turn = if ($Provider -eq 'codex') { $e.turn_id } else { $e.prompt_id }
+        $e = [Console]::In.ReadToEnd() | ConvertFrom-Json
+        if ($e.cwd -cne $g.cwd -or $e.agent_id -or $e.agent_type -or $e.agentId -or
+            ($e.role -and $e.role -cne 'user') -or ($e.source -and $e.source -cne 'user')) { return }
+        if ($Provider -eq 'agy') {
+            $sid = $e.conversationId
+            if ($sid -cne $e.rootConversationId) { return }
+            $kind = $e.hookEventName
+            $turn = [string]$e.initialNumSteps
+            if ($kind -ceq 'PreInvocation') {
+                if ([string]$e.invocationNum -cne '0' -or $turn -notmatch '^\d+$') { return }
+                $kind = 'UserPromptSubmit'
+            } elseif ($kind -ceq 'UserPromptSubmit') { return }
+        } else {
+            $sid = $e.session_id
+            $kind = $e.hook_event_name
+            $turn = if ($Provider -eq 'codex') { $e.turn_id } else { $e.prompt_id }
+        }
     }
     if ($sid -isnot [string] -or $sid -cnotmatch '^[A-Za-z0-9_-]{1,100}$' -or $sid -cne $g.session) { return }
     $prefix = "$PrivateDir/$Provider-$sid"
+    if ($Mode) { $prefix="$base/$sid" }
     $slot = "$prefix.active"
+    if ($Mode -eq 'managed') { [IO.File]::WriteAllText("$base/trigger",'') }
     if ($kind -cin 'Interrupt','StopFailure') {
+        if ($Mode) { Set-Gap $slot 'interrupted'; return }
         if ([IO.File]::Exists($slot)) { [IO.File]::Delete($slot) }
         return
     }
     $approved = [IO.File]::ReadAllText("$PrivateDir/approved.txt",$utf)
     if (!$approved.Trim() -or $approved -match '[\x00-\x1f]') { return }
     $seal = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($utf.GetBytes($rawGrant+$approved)))
+    if ($Mode) { $seal+=[IO.File]::ReadAllText("$base/enabled") }
     if ($kind -ceq 'UserPromptSubmit') {
         $text = if ($Provider -eq 'agy') { $e.lastUserInput } else { $e.prompt }
         if ($turn -cnotmatch '^[A-Za-z0-9_-]{1,100}$' -or $text -isnot [string] -or !$text.Equals($approved)) {
             [IO.File]::Delete($slot)
             return
         }
+        if ($Mode) {
+            foreach ($ext in 'ready','done','gap') { if ([IO.File]::Exists("$prefix.$turn.$ext")) { return } }
+            if ([IO.File]::Exists($slot) -and [IO.File]::ReadAllText($slot) -cne "$turn $seal") { Set-Gap $slot 'missing_stop' }
+        }
         if ([IO.File]::Exists("$prefix.$turn.claim")) { return }
         [IO.File]::WriteAllText($slot,"$turn $seal",$utf)
         return
     }
     if ($kind -cne 'Stop') { return }
+    if ($Mode -eq 'worker') { $slot="$prefix.$turn.ready" }
     $pending = [IO.File]::ReadAllText($slot,$utf).Split(' ')
-    if ($Provider -eq 'agy') {
+    if ($Mode -ne 'worker' -and $Provider -eq 'agy') {
         $turn = $pending[0]
         if ($e.lastUserInput -isnot [string] -or !$approved.Equals($e.lastUserInput) -or $e.terminationReason -cne 'NO_TOOL_CALL' -or
             [string]$e.executionNum -cne '0' -or $e.continuationActive -isnot [bool] -or $e.continuationActive -or
             $e.fullyIdle -isnot [bool] -or !$e.fullyIdle) { return }
-    } elseif ($e.stop_hook_active -isnot [bool] -or $e.stop_hook_active) { return }
+    } elseif ($Mode -ne 'worker' -and ($e.stop_hook_active -isnot [bool] -or $e.stop_hook_active)) { return }
     if ($turn -cne $pending[0] -or $seal -cne $pending[1] -or $turn -cnotmatch '^[A-Za-z0-9_-]{1,100}$') { return }
     $work = "$prefix.$turn"
-    [IO.File]::Move($slot,"$work.claim")
+    if ($Mode -eq 'managed') {
+        [IO.File]::Move($slot,"$work.ready")
+        if ($g.dispatch -cne 'manual') {
+            $argsList='-NoProfile -ExecutionPolicy Bypass -File "'+$PSScriptRoot+'\runtime.ps1" '+$Provider+' "'+$PrivateDir+'" drain'
+            Start-Process -WindowStyle Hidden -FilePath "$PSHOME/powershell.exe" -ArgumentList $argsList
+        }
+        return
+    }
+    if (!$Mode) { [IO.File]::Move($slot,"$work.claim") }
     [void][IO.Directory]::CreateDirectory($work)
     $file = "$work/request.json"
     try {
@@ -127,10 +177,19 @@ function Invoke-HelloHook {
             locator="$Provider/$sid/$turn";quality='personal';excerpt=$approved;candidates=$result.candidates}
         [IO.File]::WriteAllText($file,($request | ConvertTo-Json -Depth 10 -Compress),$utf)
         & "$PSHOME/powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/profile_store.ps1" journal --root $g.root --input $file --confirmed *> $null
+        if (!$LASTEXITCODE) { $script:outcome=0 }
     } finally {
         [IO.File]::Delete($file)
         [IO.Directory]::Delete($work)
     }
 }
+if ($Mode -ceq 'invoke' -and $env:HELLO_INTERNAL -eq '1') {
+    $flags=$env:HELLO_FLAGS | ConvertFrom-Json
+    if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($env:HELLO_CLI)) -cne $PrivateDir) { exit 1 }
+    & $env:HELLO_CLI @flags
+    exit $LASTEXITCODE
+}
+$script:outcome=1
 try { Invoke-HelloHook } catch { }
+if ($Mode -eq 'worker') { exit $script:outcome }
 exit 0

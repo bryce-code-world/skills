@@ -1,5 +1,15 @@
 # Native interview helpers; loaded alongside journal.awk.
-function matrix(  path,line,mark,template,ref,c,n,i,key,proof,status,valid,changed,ready,full,foundMark,related,states,sep,total,body,prev) {
+function reviewDate(   y,m,d,day) {
+    if (!("since" in q)) return ""
+    if(!validDay(q["since"])) error("Invalid review date")
+    y=substr(q["since"],1,4)+0; m=substr(q["since"],6,2)+0; d=substr(q["since"],9,2)+0
+    m+=(q["trigger"]=="first"?1:(q["trigger"]=="quarterly"?3:0))
+    if(m>12) { y++; m-=12 }
+    if(y>9999) error("Date out of range")
+    do { day=sprintf("%04d-%02d-%02d",y,m,d--) } while (!validDay(day))
+    return ",\"due\":" quote(day)
+}
+function matrix(  path,line,mark,template,ref,c,n,i,key,proof,status,valid,changed,ready,full,foundMark,related,states,sep,total,body,prev,outline,todo,checkList,comma2,changesList,s,x) {
     path=root "/" matrixPath
     while((getline line < path)>0) prev[++n]=line
     close(path)
@@ -34,6 +44,11 @@ function matrix(  path,line,mark,template,ref,c,n,i,key,proof,status,valid,chang
                 line=c[1] " | " c[2] " | " c[3] " | " status " | " c[5] " | " proof " | " now " |"
                 changed=1
             }
+            outline=outline "- " key " · " c[2] " · " status " · " proof "\n"
+            if(status~/^(stale|conflicted|partial|unknown|signals_only)$/ ||
+                (status=="not_started" && c[3]=="基线必答" && (op!="revisit" || q["trigger"]=="first"))) {
+                checkList=checkList comma2 quote(key); comma2=","
+            }
             states=states sep quote(key) ":" quote(status); sep=","; total++
             if(status!~/^(confirmed_minimum|deepened|not_applicable)$/) {
                 full="false"
@@ -46,6 +61,21 @@ function matrix(  path,line,mark,template,ref,c,n,i,key,proof,status,valid,chang
     if(total!=48 || (n && n!=i)) error("Unexpected matrix layout")
     if(op=="mark" && !foundMark) error("Unknown topic or domain")
     if(op=="coverage") result(",\"states\":" states "},\"baseline_ready\":" ready ",\"coverage_complete\":" full)
+    comma2=""
+    for(i=1;i<=count;i++) {
+        x=ids[i]
+        if(row[x,"status"]=="pending") todo=todo " " x
+        if(row[x,"status"]=="accepted" && row[x,"origin"]!="") {
+            changesList=changesList comma2 quote(x); comma2=","
+        }
+    }
+    if(op=="revisit") {
+        if(q["trigger"]!~/^(first|quarterly|major)$/) error("Invalid trigger")
+        result(reviewDate() ",\"trigger\":" quote(q["trigger"]) ",\"pending\":[" pendingList "],\"verify\":[" checkList "],\"changes\":[" changesList "]")
+    }
+    view("个人信息版图.md",outline)
+    gsub(/"/,"",checkList); gsub(/"/,"",changesList)
+    view("09-档案管理/01-访谈与回访/回访计划.md","- 首次及季度复核 · " checkList "\n- 待确认 ·" todo "\n- 重大变化 · " changesList)
     if(changed) change(matrixPath,body)
 }
 function pace() {
@@ -102,4 +132,27 @@ function closeComparisons(  key) {
         readComparison(key)
         if(!closed && (firstRef==id || secondRef==id)) change(key,note "状态 stale " now)
     }
+}
+
+function shareable(x,  s) {
+    s=row[x,"source"]
+    return row[x,"scope"]=="context" && row[x,"sensitivity"]=="low" && row[s,"status"]=="active" && row[s,"scope"]=="context"
+}
+function brief(   x,old,out,j,fields2,n,k) {
+    need("id package_id owner audience purpose expires")
+    x=active[id]
+    if(q["package_id"]!=pkg || q["owner"]!=subid || q["audience"]!=(op=="brief"?"local-ai":"self") ||
+       !validDay(q["expires"]) || q["expires"]<=substr(now,1,10) || x=="" || !shareable(x) ||
+       (validDay(row[x,"occurred"]) && row[x,"occurred"]>substr(now,1,10))) error("Not authorized")
+    n=split("id package_id owner audience purpose expires text source confirmed occurred",fields2," ")
+    for(j=1;j<=n;j++) {
+        k=fields2[j]; out=out "," quote(k) ":" quote(j<=6?q[k]:row[x,k])
+    }
+    out=out ",\"candidate\":" quote(x) ",\"generated\":" quote(now) ",\"limit\":\"限本次用途，资料版本或授权变更即失效，禁止转发\""
+    if(op=="reflection" && row[x,"origin"]!="") {
+        old=row[row[x,"origin"],"previous"]
+        if(row[old,"status"]=="historical" && shareable(old))
+            out=out ",\"before\":" quote(row[old,"text"]) ",\"until\":" quote(row[old,"until"]) ",\"before_source\":" quote(row[old,"source"])
+    }
+    result(out)
 }
