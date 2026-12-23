@@ -53,7 +53,7 @@ class Journal(unittest.TestCase):
         args = ["--input", self.request]
         if legacy:
             args += ["--target", legacy]
-        if op not in ("resume", "preview", "context", "plan", "coverage"):
+        if op not in ("resume", "preview", "context", "plan", "coverage", "asof"):
             if authorize:
                 args.append("--confirmed")
             fields.setdefault("version", self.version)
@@ -69,6 +69,97 @@ class Journal(unittest.TestCase):
 
     def rows(self):
         return json.loads((self.root / REVIEW).read_bytes())
+
+    def approve(self, item, interrupt=False):
+        self.call("propose", **item)
+        token = self.call("preview", id=item["id"])["review"]
+        args = dict(id=item["id"], previous=item["previous"], review=token)
+        self.call("accept", **args, interrupt=interrupt, ok=not interrupt)
+        if interrupt:
+            self.call("resume", ok=False)
+            self.call("recover")
+            before = snapshot(self.root)
+            self.call("accept", **args, ok=False)
+            self.assertEqual(before, snapshot(self.root))
+
+    def test_history_move(self):
+        log = self.root / "04-人生经历/个人变化日志.md"
+        self.call("turn", **dict(TURN, text="虚构：2020年元旦起住青城，2023年5月1日搬到白城。"))
+        home = dict(ITEM, topic="01-物理世界/09-生活与环境/01-居住环境",
+                    title="住所", text="青城", occurred="2020-01-01")
+        self.approve(home)
+        self.assertFalse(log.exists())
+        move = dict(home, id="C-2", previous="C-1", text="白城", kind="reality", occurred="2023-05-01")
+        for day in ("2019-01-01", "2023-02-29", "2020-01-01"):
+            self.call("propose", **dict(move, occurred=day), ok=False)
+        self.approve(move, interrupt=True)
+        self.assertEqual(self.rows()["C-1"]["until"], "2023-05-01")
+        body = log.read_text(encoding="utf8")
+        self.assertEqual(body.count("青城 → 白城"), 1)
+        self.assertIn("原因 未知", body)
+        before = snapshot(self.root)
+        for day, value in [("2019-12-31", None), ("2023-04-30", "青城"), ("2023-05-01", "白城")]:
+            self.assertEqual(self.call("asof", id="CL-1", date=day).get("text"), value)
+        self.assertEqual(self.call("context", id="CL-1")["text"], "白城")
+        self.assertNotIn("C-1 ", (self.root / "个人全景档案.md").read_text(encoding="utf8"))
+        self.assertEqual(before, snapshot(self.root))
+        self.call("withdraw", id="CL-1", reason="撤回")
+        self.call("context", id="CL-1", ok=False)
+        self.assertNotIn("text", self.call("asof", id="CL-1", date="2021-01-01"))
+        self.assertNotIn("白城", log.read_text(encoding="utf8"))
+        self.cli("validate")
+
+    def test_history_values(self):
+        log = self.root / "04-人生经历/个人变化日志.md"
+        self.call("turn", **dict(TURN, text="虚构：原先收入优先，后来想照顾家人，时间优先。"))
+        first = dict(ITEM, topic="03-精神世界/03-价值观/02-价值优先级",
+                     title="职业取舍", text="收入优先", occurred="2018-01-01")
+        self.approve(first)
+        self.approve(dict(first, kind="correction", previous="C-1", id="C-2", occurred="2019-01-01"))
+        self.assertFalse(log.exists())
+        self.assertNotIn("text", self.call("asof", id="CL-1", date="2018-10-10"))
+        source = self.call("turn", **dict(TURN, turn="T-0002", text="2022年元旦起，照顾家人，时间优先"))["source"]
+        self.approve(dict(first, previous="C-2", id="C-3", kind="cognition", source=source,
+                          cause="照顾家人", text="时间优先", occurred="2022-01-01"))
+        self.assertEqual(self.call("asof", id="CL-1", date="2021-12-31")["text"], "收入优先")
+        self.assertEqual(self.call("asof", id="CL-1", date="2022-01-01")["text"], "时间优先")
+        self.assertIn("原因 照顾家人", log.read_text(encoding="utf8"))
+        self.call("withdraw", id=SOURCE, reason="停用旧来源")
+        self.assertNotIn("收入优先", log.read_text(encoding="utf8"))
+        self.assertNotIn("text", self.call("asof", id="CL-1", date="2021-12-31"))
+        self.assertEqual(self.call("context", id="CL-1")["text"], "时间优先")
+        self.cli("validate")
+
+    def test_history_revision(self):
+        log = self.root / "04-人生经历/个人变化日志.md"
+        self.call("turn", **dict(TURN, text="虚构：2019年收入优先，改为自由优先，年份从2021更正为2022。"))
+        self.approve(dict(ITEM, text="收入优先", occurred="2019-01-01"))
+        change = dict(ITEM, previous="C-1", kind="cognition", text="自由优先", occurred="2021-02-01", id="C-2")
+        self.approve(change)
+        self.approve(dict(change, previous="C-2", id="C-3", kind="correction", occurred="2022-02-01"))
+        self.assertEqual(self.call("asof", id="CL-1", date="2021-06-01")["text"], "收入优先")
+        self.assertEqual(self.rows()["C-1"]["until"], "2022-02-01")
+        self.assertEqual(log.read_text(encoding="utf8").count("H-C-2"), 1)
+        self.assertNotIn("2021-02-01", log.read_text(encoding="utf8"))
+        self.call("asof", id="CL-1", date="2022-02-29", ok=False)
+        self.cli("validate")
+
+    def test_history_backfill(self):
+        self.call("turn", **dict(TURN, text="虚构：2012年毕业，2019年入职，目前住海城。"))
+        self.approve(dict(ITEM, occurred="2020-01-01", text="海城"))
+        for n, year, title in [(2, 2019, "入职"), (3, 2012, "毕业")]:
+            self.approve(dict(ITEM, id=f"C-{n}", entity=f"E-{n}", title=title, text=title,
+                              topic=f"04-人生经历/02-重要事件/{year}", occurred=f"{year}-06-01", kind="supplement"))
+        timeline = (self.root / "人生时间线.md").read_text(encoding="utf8")
+        self.assertLess(timeline.index("毕业"), timeline.index("入职"))
+        self.approve(dict(ITEM, id="C-4", previous="C-3", entity="E-3", title="毕业", text="毕业",
+                          topic="04-人生经历/02-重要事件/2013", occurred="2013-06-01", kind="correction"))
+        timeline = (self.root / "人生时间线.md").read_text(encoding="utf8")
+        self.assertIn("2013-06-01", timeline)
+        self.assertNotIn("2012", timeline)
+        self.assertEqual(self.call("context", id="CL-1")["text"], "海城")
+        self.assertFalse((self.root / "04-人生经历/个人变化日志.md").exists())
+        self.cli("validate")
 
     def test_coverage_map(self):
         template = self.app / "assets/profile-templates/target-package/主题覆盖矩阵.md"

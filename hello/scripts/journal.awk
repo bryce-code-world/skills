@@ -127,12 +127,14 @@ function propose(  id,s,t,e,p,prev,i,n,keys) {
        q["title"] ~ /[\/\\:*?"<>|]/ || charCount(q["title"])>60) error("Invalid ID or title")
     p=entityPath(e,t,q["title"]); prev=active[e]
     if(prev!="") {
-        if(q["previous"]!=prev || p!=row[prev,"path"]) error("Stale correction")
+        if(q["previous"]!=prev) error("Stale correction")
+        if(p!=row[prev,"path"]) checkYearCorrection(q["kind"],e,q["title"],q["occurred"],t,prev,p)
     } else if(q["previous"]!="new" || (p in files) || retired[e]) error("Identifier in use")
     remember(id)
     row[id,"path"]=p; row[id,"status"]="pending"; row[id,"at"]=now
     n=split("id entity topic source title previous occurred scope sensitivity text",keys," ")
     for(i=1;i<=n;i++) row[id,keys[i]]=q[keys[i]]
+    historyProposal(id,prev)
 }
 function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,dirty,info) {
     if(invalidCount) matrix()
@@ -145,7 +147,7 @@ function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,d
         if(x~/^S-/) sources=sources "- " x " · " row[x,"path"] " · " row[x,"status"] " · " row[x,"scope"] "\n"
         if(row[x,"status"]=="accepted") {
             if(row[x,"entity"]~/^CL-/) overview=overview line
-            else timeline=timeline line
+            else addEvent(x,line)
         }
     }
     if(invalidCount) for(path in files) if(path~/^08-应用成果\/.+\/说明\.md$/) {
@@ -157,6 +159,8 @@ function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,d
         close(l)
         if(dirty) change(path,"# 已失效 · " now "\n" body)
     }
+    for(i=1;i<=eventCount;i++) timeline=timeline "- " events[i]
+    if(op=="accept" || op=="withdraw") personalChanges()
     view(inboxFile,inbox); view(sourceFile,sources)
     view("个人全景档案.md",overview); view("人生时间线.md",timeline)
     change(review,all "}")
@@ -185,7 +189,7 @@ BEGIN {
     op=q["op"]; id=q["id"]
     load(root "/" state); question=data["question"]; focus=data["focus"]; streak=data["streak"]+0
     load(root "/" review)
-    nf=split("id path at status sensitivity scope entity source topic title text previous occurred confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity",fields," ")
+    nf=split("id path at status sensitivity scope entity source topic title text previous occurred kind origin cause until confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity",fields," ")
     for(i=1;i<=nkeys;i++) {
         k=keys[i]
         if(split(k,part,SUBSEP)==1) remember(k)
@@ -200,6 +204,7 @@ BEGIN {
     }
     while((getline l < hashes)>0) files[substr(l,66)]=substr(l,1,64)
     close(hashes)
+    if(op=="asof") stateOnDay()
     if(op=="coverage") matrix()
     if(op=="resume") result(pace() ",\"pending\":[" pendingList "],\"question\":" quote(question))
     if(op=="preview") {
@@ -211,7 +216,7 @@ BEGIN {
         if(x=="" || row[x,"scope"]!="context" || row[s,"status"]!="active") error("Not authorized")
         result(",\"text\":" quote(row[x,"text"]) ",\"source\":" quote(s))
     }
-    load(schema)
+    load(schema); historyPath=data["change_log"]
     level["low"]=1; level["medium"]=2; level["high"]=3
     if(op=="turn" || op=="propose") {
         need("text scope sensitivity")
@@ -254,7 +259,11 @@ BEGIN {
         if(p!=entityPath(e,row[id,"topic"],row[id,"title"])) error("Topic changed. Review a new proposal.")
         if(prior!=""){
             if(prior!=q["previous"]) error("Stale correction")
-            row[prior,"status"]="superseded"; invalid[e]=1; invalidCount++
+            if(p!=row[prior,"path"]) {
+                checkYearCorrection(row[id,"kind"],e,row[id,"title"],row[id,"occurred"],row[id,"topic"],prior,p)
+                change(row[prior,"path"],"# " e " 年份已更正 · " now)
+            }
+            closePrevious(id,prior); invalid[e]=1; invalidCount++
         } else if(q["previous"]!="new" || (p in files)) error("Entity conflict")
         row[s,"status"]="active"; row[id,"status"]="accepted"; row[id,"confirmed"]=now
         body="# " e " " row[id,"title"] "\n\n" row[id,"text"] "\n\n" row[id,"topic"] " · " row[id,"occurred"] " · " s " · " id
@@ -271,7 +280,7 @@ BEGIN {
                 invalid[e]=1; invalidCount++
                 change(row[x,"path"],"# " e " 已撤回 · " now)
             }
-            if(row[x,"status"]~/^(accepted|pending)$/) row[x,"status"]="withdrawn"
+            if(row[x,"status"]~/^(accepted|pending|historical)$/) row[x,"status"]="withdrawn"
         }
         cursor("","")
         if(id~/^S-/) closeComparisons()

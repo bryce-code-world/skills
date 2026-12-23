@@ -28,6 +28,10 @@
 
 新建包从[主题覆盖矩阵](../assets/profile-templates/target-package/主题覆盖矩阵.md)初始化。通过 `journal` 核对[访谈进度](journal.md)、[覆盖证据](coverage.md)和[认知探索](exploration.md)。`status` 仍只核对元数据，不推断覆盖状态。
 
+### 0.9.1 个人变化日志（schema 4）
+
+[按日回看与变化审核](journal.md#个人变化与按日回看)沿用同一资料包事务。目录定义中的 `change_log` 为可选路径，初始化和读取旧包均不补建。首次确认变化时与版本、有效期、待审清单、导航、档案更新日志和索引一起提交。未完成事务先恢复。同名文件缺少生成标记时拒绝覆盖。启用后请在各设备使用支持变化日志的版本。
+
 ### 旧版协议
 
 以下命令与规则适用于原有资料包。schema 3 继续使用 [target-protocol.md](target-protocol.md)，schema 1/2 仅作迁移输入。旧版只读探针可在没有绑定且无显式目录时使用 `HELLO_HOME`。不得将旧版访谈、候选、事务或迁移命令用于 schema 4。

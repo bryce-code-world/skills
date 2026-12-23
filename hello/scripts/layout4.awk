@@ -71,7 +71,7 @@ function layout(   i,j,p,s,m,count,parts,x,terminal) {
     }
     for (i=1;i<=total;i++) {
         p=paths[i]
-        if (p !~ /</ && (p ~ /^[^/]+\/$/ || p !~ /\/$/)) {
+        if (p != data["change_log"] && p !~ /</ && (p ~ /^[^/]+\/$/ || p !~ /\/$/)) {
             required[p]=1
             if (mode=="templates") print p "\t" data["paths",p]
         }

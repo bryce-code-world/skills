@@ -97,7 +97,7 @@ journal_run() {
   INPUT=$work/request
   v4_get "$INPUT" op
   op=$values
-  case "$op" in plan|preview|resume|context|coverage) ;; *) require_confirmed ;; esac
+  case "$op" in plan|preview|resume|context|coverage|asof) ;; *) require_confirmed ;; esac
   if [ "$op" = recover ]; then
     journal_complete
     v4_get "$admin/state.json" 'profile_version progress_version'
@@ -116,7 +116,7 @@ EOF
       -v now="$(utc_now)" -v pkg="$pkg" -v subid="$subid" -v pv="$pv" -v cv="$cv" -v capture="$capture" \
       -v stage="$stage" -v archive="$archive" -v work="$work" -v hashes="$work/hashes" \
       -v matrixTemplate="$SCRIPT_DIR/../assets/profile-templates/target-package/主题覆盖矩阵.md" \
-      -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/interview.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
+      -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/interview.awk" -f "$SCRIPT_DIR/history.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
   if [ -s "$work/changes" ]; then
     printf '%s %s\n' "$pkg" "$subid" > "$stage/plan" || fail 'Cannot stage.'
     n=0

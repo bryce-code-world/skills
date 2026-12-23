@@ -25,6 +25,7 @@ description: "通过持续访谈认识自己、维护个人档案。适用于首
 | 首次认识、继续、专题或增量回访 | [访谈方法](references/interview-method.md)对应入口。根据上一答从[提问目的](references/questions.md)中选一项 |
 | 理解反复出现的选择、差异或内在矛盾 | [认知探索](references/exploration.md)，优先请本人解释 |
 | 查看已了解及尚未探索的内容 | [覆盖规则](references/coverage.md)，按需读取[主题与领域映射](assets/profile-templates/target-package/主题覆盖矩阵.md) |
+| 个人变化、按日期回看 | [变化与回看](references/journal.md#个人变化与按日回看)。先核实过去是否确实如此，再区分真实改变、纠错和补录。历史回看仅供本人使用 |
 | 普通会话发现、审核、更正、撤回、恢复 | [档案更新](references/journal.md)。先区分事实、本人理解与推测，未经确认只保留为候选 |
 | 为当前任务生成背景 | [上下文协议](references/context-contract.md)。只取用途允许且仍有效的正式条目，不引用未经确认的探索解释 |
 

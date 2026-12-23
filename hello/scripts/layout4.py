@@ -112,7 +112,7 @@ def schema():
 def templates(spec, ids):
     files = {}
     for name, duty in spec["paths"].items():
-        if name.endswith("/") or "<" in name:
+        if name == spec["change_log"] or name.endswith("/") or "<" in name:
             continue
         if name.endswith(".md"):
             text = f"# {Path(name).stem}\n\n{duty}\n"
@@ -141,7 +141,7 @@ def path_rules(spec):
                        for s in re.split(r"(<[^>]+>)", path))
 
     for path in spec["paths"]:
-        if not path.endswith("/") and "<" not in path:
+        if path != spec["change_log"] and not path.endswith("/") and "<" not in path:
             continue
         if path.endswith("/") and not any(x != path and x.startswith(path) for x in spec["paths"]):
             for prefix, suffix in spec["suffixes"].items():
@@ -167,7 +167,7 @@ def digest(path):
 
 def inventory(root, spec):
     directories, documents = path_rules(spec)
-    required = {x for x in spec["paths"] if "<" not in x and
+    required = {x for x in spec["paths"] if x != spec["change_log"] and "<" not in x and
                 (not x.endswith("/") or x.count("/") == 1)}
     hashes = {}
     issues = []

@@ -20,7 +20,7 @@ function Test-LayoutInventory($Root, $Spec, $Rebuild) {
     $patterns = @()
     $paths = @($Spec.paths.PSObject.Properties.Name)
     foreach ($name in $paths) {
-        if ($name -notmatch '<' -and (!$name.EndsWith('/') -or $name -match '^[^/]+/$')) {
+        if ($name -cne $Spec.change_log -and $name -notmatch '<' -and (!$name.EndsWith('/') -or $name -match '^[^/]+/$')) {
             [void]$required.Add($name)
         }
         $path = $name
@@ -96,7 +96,7 @@ function New-LayoutFiles($Root, $Spec) {
         $created += $name
     }
     foreach ($name in $names) {
-        if ($name.EndsWith('/') -or $name.Contains('<')) { continue }
+        if ($name -ceq $Spec.change_log -or $name.EndsWith('/') -or $name.Contains('<')) { continue }
         $data = '{}'
         if ($name.EndsWith('.md')) {
             $data = "# $([IO.Path]::GetFileNameWithoutExtension($name))`n`n$($Spec.paths.$name)"

@@ -1,5 +1,6 @@
 ﻿# Schema 4 interview journal. Stage a complete redo set before publishing any changes.
 . (Join-Path $PSScriptRoot 'interview.ps1')
+. (Join-Path $PSScriptRoot 'history.ps1')
 $ReviewFile = '09-档案管理/02-审核与核实/候选处置索引.json'
 $InboxFile = '09-档案管理/02-审核与核实/待确认信息.md'
 $ProgressFile = '09-档案管理/01-访谈与回访/访谈进度.md'
@@ -192,7 +193,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
     $q=Read-LayoutJson ([IO.Path]::GetFullPath($Values.input))
     Need-Fields $q 'op'
     $op=$q.op
-    $read=$op -cin 'resume','preview','context','plan','coverage'
+    $read=$op -cin 'resume','preview','context','plan','coverage','asof'
     if (!$read) { Require-Confirmed $Confirmed }
     $spec=Read-LayoutJson (Join-Path $install 'assets/directory-schema.json')
     $admin=Join-Path $root '09-档案管理/04-资料包管理'
@@ -227,6 +228,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         foreach ($entry in $rows.Values) {
             if ($entry.status -ceq 'accepted') { $active.Add($entry.entity,$entry) }
         }
+        if ($op -ceq 'asof') { Get-StateOnDay; return $reply }
         if ($op -ceq 'coverage') { Get-InterviewMatrix; return $reply }
         if ($op -ceq 'resume') {
             $reply.focus=[string]$state.focus; $reply.streak=[int]$state.streak
@@ -305,11 +307,13 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                 $path=Get-EntityPath $q $spec
                 $prior=$active[$q.entity]
                 if ($prior) {
-                    if ($q.previous -cne $prior.id -or $path -cne $prior.path) { Fail 'Stale correction.' }
+                    if ($q.previous -cne $prior.id) { Fail 'Stale correction.' }
+                    if ($path -cne $prior.path) { Test-YearCorrection $q }
                 } elseif ($q.previous -cne 'new' -or [IO.File]::Exists((Get-JournalPath $path)) -or
                     ($rows.Values | Where-Object { $_.entity -eq $q.entity -and $_.status -eq 'withdrawn' })) { Fail 'Identifier in use.' }
                 $row=[ordered]@{status='pending';at=$now;path=$path}
                 foreach ($k in 'id','entity','source','title','topic','text','previous','scope','sensitivity','occurred') { $row[$k]=$q.$k }
+                Set-HistoryProposal
                 $rows[$id]=[PSCustomObject]$row
             }
             'skip' {
@@ -328,7 +332,11 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                 $prior=$active[$r.entity]
                 if ($prior) {
                     if ($prior.id -cne $q.previous) { Fail 'Stale correction.' }
-                    $prior.status='superseded'; $invalid+=$prior.entity
+                    if ($r.path -cne $prior.path) {
+                        Test-YearCorrection $r
+                        [void](Add-Change $prior.path "# $($r.entity) 年份已更正 · $now`n")
+                    }
+                    Close-PreviousState; $invalid+=$prior.entity
                 } elseif ($q.previous -cne 'new' -or [IO.File]::Exists((Get-JournalPath $r.path))) { Fail 'Entity conflict.' }
                 $s=$rows[$r.source]
                 if ($s.status -cnotin 'active','pending') { Fail 'Source unavailable.' }
@@ -350,7 +358,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                         $invalid+=$item.entity
                         [void](Add-Change $item.path "# $($item.entity) 已撤回 · $now`n")
                     }
-                    if ($item.status -cin 'pending','accepted') { $item.status='withdrawn' }
+                    if ($item.status -cin 'pending','accepted','historical') { $item.status='withdrawn' }
                 }
                 Set-InterviewCursor '' 0 ''
                 if ($id.StartsWith('S-')) { Close-SourceExplorations }
@@ -375,13 +383,14 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             if ($row.status -ceq 'pending') { $inbox+=$line }
             if ($row.id.StartsWith('S-')) { $sources+="$line · $($row.status) · $($row.scope)" }
             if ($row.status -ceq 'accepted') {
-                if ($row.entity.StartsWith('CL-')) { $overview+=$line } else { $timeline+=$line }
+                if ($row.entity.StartsWith('CL-')) { $overview+=$line } else { $timeline+="$($row.occurred) · $($line.Substring(2))" }
             }
         }
         Set-View $InboxFile $inbox
         Set-View $SourcesFile $sources
         Set-View '个人全景档案.md' $overview
-        Set-View '人生时间线.md' $timeline
+        Set-View '人生时间线.md' @($timeline | Sort-Object | ForEach-Object { "- $_" })
+        if ($op -cin 'accept','withdraw') { Write-PersonalChanges }
         [void](Add-Change $ReviewFile ((Convert-JournalJson $rows)+"`n"))
         [void](Add-Change $LogFile ((Read-Text (Join-Path $root $LogFile))+"`n- $now · v$($state.profile_version) · $op $id $reason`n"))
         [void](Add-Change $StateFile4 ((Convert-JournalJson $state)+"`n"))
