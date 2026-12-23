@@ -1,0 +1,136 @@
+﻿# Disposable, trusted local harness only. No registration or online provider selection.
+param([string]$Provider,[string]$PrivateDir)
+$ErrorActionPreference = 'Stop'
+$utf = [Text.UTF8Encoding]::new($false,$true)
+[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = $utf
+$install = Split-Path $PSScriptRoot -Parent
+function Read-ObjectFile($path) { [IO.File]::ReadAllText($path,$utf) | ConvertFrom-Json }
+function Test-Grant {
+    if ($approved -and !$approved.Equals([IO.File]::ReadAllText("$PrivateDir/approved.txt",$utf))) { return $false }
+    if ([IO.File]::ReadAllText("$PrivateDir/grant.json",$utf) -cne $rawGrant) { return $false }
+    $cfg = Read-ObjectFile "$install/.hello/config.json"
+    $admin = "$($g.root)/09-档案管理/04-资料包管理"
+    $state = Read-ObjectFile "$admin/state.json"
+    foreach ($obj in @($cfg,$state,(Read-ObjectFile "$admin/manifest.json"))) {
+        if (!$obj.package_id -or !$obj.subject_id -or $obj.package_id -cne $g.package_id -or
+            $obj.subject_id -cne $g.subject_id) { return $false }
+    }
+    return ($cfg.config_version -eq 1 -and $cfg.profile_root -ceq $g.root -and
+        $state.schema_version -eq 4 -and $state.capture_mode -cin 'prompt','auto-stage' -and
+        ![IO.Directory]::Exists("$admin/事务/pending"))
+}
+function Invoke-LocalExtractor {
+    $schema = "$install/assets/extraction.schema.json"
+    $rules = [IO.File]::ReadAllLines("$install/references/extraction.md",$utf) -cmatch '^>'
+    $domains = [IO.File]::ReadAllLines("$install/assets/profile-templates/target-package/主题覆盖矩阵.md",$utf) -cmatch '^\| \d\d\.\d\d '
+    if (!$rules -or $domains.Count -ne 31) { return }
+    $message = (@($rules) + $domains + ('材料 ' + (ConvertTo-Json -InputObject $approved -Compress))) -join [Environment]::NewLine
+    switch ($Provider) {
+        codex { $options = @('exec','--ephemeral','--ignore-user-config','--sandbox','read-only','--skip-git-repo-check','--output-schema',$schema,'-') }
+        agy {
+            $options = @('-p','--input-format','stream-json','--output-format','stream-json','--json-schema',$schema,'--sandbox','--disable-slash-commands')
+            $message = @{event='user';message=@{content=$message}} | ConvertTo-Json -Compress
+        }
+        claude {
+            $spec = (Read-ObjectFile $schema | ConvertTo-Json -Depth 20 -Compress).Replace('"','\"')
+            $options = @('-p','--bare','--tools','""','--no-session-persistence','--output-format','json','--json-schema',$spec)
+        }
+    }
+    $env:HELLO_INTERNAL = '1'
+    Push-Location -LiteralPath $work
+    try {
+        $env:HELLO_FLAGS = ConvertTo-Json -InputObject $options -Compress
+        $env:HELLO_CLI = $g.cli
+        $options = @('-NoProfile','-ExecutionPolicy','Bypass','-Command','$flags = $env:HELLO_FLAGS | ConvertFrom-Json; & $env:HELLO_CLI @flags')
+        $exe = "$PSHOME/powershell.exe"
+        $out = $message | & $exe @options 2>$null
+        if ($LASTEXITCODE -or !$out) { return }
+        if ($Provider -eq 'agy') {
+            $response = @($out)[-1] | ConvertFrom-Json
+            if ($response.event -cne 'result') { return }
+        } else { $response = ($out -join ' ') | ConvertFrom-Json }
+        if ($Provider -ne 'codex') {
+            if ($response.is_error -or ($Provider -eq 'claude' -and $response.type -cne 'result')) { return }
+            $response = $response.structured_output
+        }
+        if ($response -is [PSCustomObject] -and ($response.PSObject.Properties.Name -join ',') -ceq 'candidates' -and
+            $response.candidates -is [array] -and $response.candidates.Count -in (1..32)) { return $response }
+    } finally { Pop-Location }
+}
+function Invoke-HelloHook {
+    if ($env:HELLO_INTERNAL -or $Provider -cnotin 'agy','codex','claude' -or ![IO.Path]::IsPathRooted($PrivateDir)) { return }
+    $PrivateDir = [IO.Path]::GetFullPath($PrivateDir).TrimEnd([char]92)
+    $approved = $null
+    $rawGrant = [IO.File]::ReadAllText("$PrivateDir/grant.json",$utf)
+    $g = $rawGrant | ConvertFrom-Json
+    if ($g.state -cne 'enabled' -or $g.excluded -cne 'no' -or $g.origin -cne 'personal' -or
+        $g.transport -cne 'local-isolated' -or $g.host -cne $Provider -or !$g.cwd -or
+        $g.revision -cnotmatch '^[A-Za-z0-9_-]{1,64}$' -or ![IO.Path]::IsPathRooted($g.cli) -or
+        [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($g.cli)) -cne $PrivateDir -or
+        [IO.Path]::GetExtension($g.cli) -cne '.ps1' -or ![IO.File]::Exists($g.cli) -or !(Test-Grant)) { return }
+    $e = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    if ($e.cwd -cne $g.cwd -or $e.agent_id -or $e.agent_type -or $e.agentId -or
+        ($e.role -and $e.role -cne 'user') -or ($e.source -and $e.source -cne 'user')) { return }
+    if ($Provider -eq 'agy') {
+        $sid = $e.conversationId
+        if ($sid -cne $e.rootConversationId) { return }
+        $kind = $e.hookEventName
+        $turn = [string]$e.initialNumSteps
+        if ($kind -ceq 'PreInvocation') {
+            if ([string]$e.invocationNum -cne '0' -or $turn -notmatch '^\d+$') { return }
+            $kind = 'UserPromptSubmit'
+        } elseif ($kind -ceq 'UserPromptSubmit') { return }
+    } else {
+        $sid = $e.session_id
+        $kind = $e.hook_event_name
+        $turn = if ($Provider -eq 'codex') { $e.turn_id } else { $e.prompt_id }
+    }
+    if ($sid -isnot [string] -or $sid -cnotmatch '^[A-Za-z0-9_-]{1,100}$' -or $sid -cne $g.session) { return }
+    $prefix = "$PrivateDir/$Provider-$sid"
+    $slot = "$prefix.active"
+    if ($kind -cin 'Interrupt','StopFailure') {
+        if ([IO.File]::Exists($slot)) { [IO.File]::Delete($slot) }
+        return
+    }
+    $approved = [IO.File]::ReadAllText("$PrivateDir/approved.txt",$utf)
+    if (!$approved.Trim() -or $approved -match '[\x00-\x1f]') { return }
+    $seal = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($utf.GetBytes($rawGrant+$approved)))
+    if ($kind -ceq 'UserPromptSubmit') {
+        $text = if ($Provider -eq 'agy') { $e.lastUserInput } else { $e.prompt }
+        if ($turn -cnotmatch '^[A-Za-z0-9_-]{1,100}$' -or $text -isnot [string] -or !$text.Equals($approved)) {
+            [IO.File]::Delete($slot)
+            return
+        }
+        if ([IO.File]::Exists("$prefix.$turn.claim")) { return }
+        [IO.File]::WriteAllText($slot,"$turn $seal",$utf)
+        return
+    }
+    if ($kind -cne 'Stop') { return }
+    $pending = [IO.File]::ReadAllText($slot,$utf).Split(' ')
+    if ($Provider -eq 'agy') {
+        $turn = $pending[0]
+        if ($e.lastUserInput -isnot [string] -or !$approved.Equals($e.lastUserInput) -or $e.terminationReason -cne 'NO_TOOL_CALL' -or
+            [string]$e.executionNum -cne '0' -or $e.continuationActive -isnot [bool] -or $e.continuationActive -or
+            $e.fullyIdle -isnot [bool] -or !$e.fullyIdle) { return }
+    } elseif ($e.stop_hook_active -isnot [bool] -or $e.stop_hook_active) { return }
+    if ($turn -cne $pending[0] -or $seal -cne $pending[1] -or $turn -cnotmatch '^[A-Za-z0-9_-]{1,100}$') { return }
+    $work = "$prefix.$turn"
+    [IO.File]::Move($slot,"$work.claim")
+    [void][IO.Directory]::CreateDirectory($work)
+    $file = "$work/request.json"
+    try {
+        $state = Read-ObjectFile "$($g.root)/09-档案管理/04-资料包管理/state.json"
+        if (!(Test-Grant)) { return }
+        $result = Invoke-LocalExtractor
+        if (!$result -or !(Test-Grant)) { return }
+        $request = @{op='extract';version=$state.profile_version;progress=$state.progress_version;medium='chat'
+            locator="$Provider/$sid/$turn";quality='personal';excerpt=$approved;candidates=$result.candidates}
+        [IO.File]::WriteAllText($file,($request | ConvertTo-Json -Depth 10 -Compress),$utf)
+        & "$PSHOME/powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/profile_store.ps1" journal --root $g.root --input $file --confirmed *> $null
+    } finally {
+        [IO.File]::Delete($file)
+        [IO.Directory]::Delete($work)
+    }
+}
+try { Invoke-HelloHook } catch { }
+exit 0
