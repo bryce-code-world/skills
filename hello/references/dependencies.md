@@ -6,7 +6,7 @@
 
 开发回归使用 Python 标准库 unittest。运行 `python -B -m unittest discover -s tests -v`，可设置 `HELLO_TEST_ADAPTER=ps1` 或 `sh` 在对应平台直接验证原生入口。测试只使用临时安装和虚构资料。
 
-## 1.0.0 安装与交接
+## 1.1.0 安装与交接
 
 [发布清单](package.json)列出完整安装文件。升级只替换清单内的代码、模板和说明，保留安装目录下的 `.hello/`。安装不自动建档或开启 Hook。
 

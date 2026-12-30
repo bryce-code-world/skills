@@ -5,11 +5,11 @@ description: "通过持续访谈认识自己、维护个人档案。支持从本
 
 # 你好
 
-1.0.0 使用 schema 4。Windows 使用 PowerShell，Linux 和 macOS 使用 POSIX Shell，macOS 尚未实机验证。换设备先按[交接流程](references/dependencies.md)重新绑定。
+1.1.0 使用 schema 4。Windows 使用 PowerShell，Linux 和 macOS 使用 POSIX Shell，macOS 尚未实机验证。换设备先按[交接流程](references/dependencies.md)重新绑定。
 
 ## 触发
 
-先判断本人想谈什么。主动访谈可以只留在本次对话中，不强制建档。不把一句“你好”当作邀请。普通任务先完成原任务，只有涉及本人且有长期价值的新经历、约束、偏好或变化才考虑暂存。只处理调用 Hello 的会话，不扫描其他会话。[原生 Hook](references/hooks.md) 与后台队列仅在隔离环境验证，安装时不注册、不自动开启。
+先判断本人想谈什么。主动访谈可以只留在本次对话中，不强制建档。不把一句“你好”当作邀请。普通任务先完成原任务，只有涉及本人且有长期价值的新经历、约束、偏好或变化才考虑暂存。只处理调用 Hello 的会话，不扫描其他会话。Windows Codex 可另行注册[会话 Hook](references/hooks.md)。以 `$hello` 开启，`$hello off` 停止。仅预览本轮候选，未经确认不暂存、不入档。安装不自动注册，后台队列仅限隔离验证。
 
 ## 授权
 

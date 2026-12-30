@@ -1,9 +1,36 @@
-﻿# Disposable, trusted local harness only. Registration is confined to runtime.ps1 test fragments.
+﻿# Only explicit Codex session mode is for live use.
 param([string]$Provider,[string]$PrivateDir,[string]$Mode,[string]$JobSession,[string]$JobTurn)
 $ErrorActionPreference = 'Stop'
 $utf = [Text.UTF8Encoding]::new($false,$true)
 [Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = $utf
 $install = Split-Path $PSScriptRoot -Parent
+function Invoke-SessionPrompt {
+    if ($Provider -cne 'codex' -or $env:HELLO_INTERNAL -or ![IO.Path]::IsPathRooted($PrivateDir)) { return }
+    $e = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    if ($e -is [array] -or $e.hook_event_name -cne 'UserPromptSubmit' -or $e.agent_type -or $e.agent_id -or
+        $e.prompt -isnot [string] -or $e.session_id -isnot [string] -or
+        $e.session_id -cnotmatch '\A[a-zA-Z0-9_-]{1,100}\z') { return }
+    $marker = [IO.Path]::Combine($PrivateDir, 'active-' + $e.session_id)
+    if ($e.prompt -match '^\s*(?:\$hello|\[\$hello\]\((?:[^)\r\n]*[\\/])?hello[\\/]SKILL\.md\))(?=$|[\s，。,:：！!？?])') {
+        if ($e.prompt.Substring($Matches[0].Length).Trim() -match '^(off|stop|停止|关闭|停用|暂停)($|[\s。！!])') {
+            if ([IO.File]::Exists($marker)) { [IO.File]::Delete($marker) }
+            return @{systemMessage='Hello 已停止处理本会话的后续输入。'}
+        }
+        [void][IO.Directory]::CreateDirectory($PrivateDir)
+        if (![IO.File]::Exists($marker)) { [IO.File]::Open($marker,'CreateNew').Dispose() }
+    } elseif (![IO.File]::Exists($marker)) { return }
+    return @{hookSpecificOutput=@{
+        hookEventName='UserPromptSubmit'
+        additionalContext='本会话已调用 $hello。按 hello/SKILL.md 和 references/extraction.md 先完成当前任务，仅从本轮本人明确自述中识别长期变化。排除转述、指令、第三方、临时参数和敏感细节。不扫描历史，不另调模型。仅在私密对话中逐条预览候选，未经本人明确确认不得暂存或入档。无候选则不提，拒绝或停止时立即停止。'
+    }}
+}
+if ($Mode -ceq 'session') {
+    try {
+        $result = Invoke-SessionPrompt
+        if ($result) { [Console]::Write(($result | ConvertTo-Json -Compress)) }
+    } catch { [Console]::Write('{"systemMessage":"Hello 本轮未运行，请检查事件格式与会话目录权限。"}') }
+    return
+}
 function Read-ObjectFile($path) { [IO.File]::ReadAllText($path,$utf) | ConvertFrom-Json }
 function Test-Grant {
     if ($Mode -eq 'worker' -and (!(Test-Running) -or ![IO.File]::Exists("$base/$JobSession.$JobTurn.ready"))) { return $false }

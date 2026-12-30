@@ -1,4 +1,18 @@
-# 日常对话 Hook · 隔离验证
+# 日常对话 Hook
+
+## Windows Codex 会话模式
+
+安装不自动注册。经本人同意后，在 Codex 的 `UserPromptSubmit` 中添加 command，保留其他命令和顺序。使用绝对路径，示例中的两个目录分别指安装位置与当前用户专用的本机状态目录。
+
+```text
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "<安装目录>\scripts\hook.ps1" codex "<状态目录>\sessions" session
+```
+
+核对命令并在 Codex 中启用、信任。输入以 `$hello` 或 Hello 技能链接开头时开启，`$hello off` 删除当前会话标记。每次提交时本机脚本接收事件以判断开关，仅为已开启的会话返回固定指引。只保存以会话 ID 命名的空文件，不保存输入或读取历史。恢复同一会话仍生效，卸载时移除该命令和对应标记。
+
+当前模型只从本轮本人自述识别有长期价值的候选，在私密对话中预览，未经确认不暂存、不入档。此模式不启动后台队列。用 `python -B -m unittest discover -s tests -k codex_session -v` 检查激活、隔离和停用。
+
+## 后台队列与其他宿主（仅隔离验证）
 
 仅供开发者在一次性安装、虚构资料包和离线测试环境使用。安装 Hello 不注册 Hook，不启用自动采集。普通用户继续主动调用。未验证的平台、缺少可信用户标识或无法隔离模型执行时跳过本轮。
 

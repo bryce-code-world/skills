@@ -135,6 +135,29 @@ cat "$d/result"
         self.assertFalse(fragment.exists())
         self.assertEqual(len((self.run_dir / "calls").read_bytes().splitlines()), 1)
 
+    @unittest.skipUnless(WIN, "Codex session mode uses Windows PowerShell")
+    def test_codex_session(self):
+        markers = self.run_dir / "markers"
+
+        def send(prompt, sid="a", **extra):
+            event = dict(prompt=prompt, session_id=sid, hook_event_name="UserPromptSubmit", **extra)
+            out = subprocess.check_output(RUN + [self.app / "scripts/hook.ps1", "codex", markers, "session"],
+                                          input=json.dumps(event).encode())
+            return json.loads(out) if out else {}
+
+        self.assertFalse(send("提到 $hello"))
+        self.assertFalse(send("$hello", "../x"))
+        self.assertFalse(send("$hello", agent_id="child"))
+        self.assertFalse(markers.exists())
+        self.assertIn("hookSpecificOutput", send(r"[$hello](C:\test\hello\SKILL.md) 你好"))
+        self.assertFalse(send(TEXT, "b"))
+        result = send(TEXT)["hookSpecificOutput"]
+        self.assertNotIn(TEXT, result["additionalContext"])
+        self.assertEqual((markers / "active-a").read_bytes(), b"")
+        self.assertIn("systemMessage", send("$hello off"))
+        self.assertFalse(send(TEXT))
+        self.assertIn("hookSpecificOutput", send("$hello"))
+
     def test_lifecycle_codex(self):
         self.lifecycle("codex")
 
