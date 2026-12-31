@@ -8,13 +8,15 @@
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "<安装目录>\scripts\hook.ps1" codex "<状态目录>\sessions" session
 ```
 
-核对命令并在 Codex 中启用、信任。以 `$hello` 或 Hello 技能链接开头开启当前会话，`$hello off` 删除标记并停止。未主动调用的会话不提取。旧版空标记仅允许预览，须重新调用才可自动暂存。
+核对命令并在 Codex 中启用、信任。在全局模式下，新会话及已有会话从下一条输入起默认识别，无需主动调用。发送 `$hello off` 停止当前会话，清除待写轮次并留下空的停用标记，恢复同一会话时仍生效。以 `$hello on`、`$hello` 或 Hello 技能链接开头可重新开启。其他会话不受影响。
 
 ### 开启自动暂存
 
-默认仅预览。本人明确授权后，在本机安装目录的 `.hello/codex-session.json` 设置 `mode` 为 `auto-stage`，`sessions` 为注册命令中的绝对状态目录，`root`、`package_id`、`subject_id` 分别取已核实的 `.hello/config.json` 中的 `profile_root`、`package_id`、`subject_id`。不分发此文件。此授权只覆盖本机主动开启的 Codex 会话，不改资料包其他入口的策略。`explicit` 策略不启用。撤销时删除本机授权文件并关闭会话。
+默认仅预览。本人明确授权后，在本机安装目录的 `.hello/codex-session.json` 设置 `mode` 为 `auto-stage`，`sessions` 为注册命令中的绝对状态目录，`root`、`package_id`、`subject_id` 分别取已核实的 `.hello/config.json` 中的 `profile_root`、`package_id`、`subject_id`。不分发此文件。不改变资料包其他入口的策略。`explicit` 策略不启用。撤销所有自动暂存权限时删除本机授权文件。
 
-提交事件只在状态目录保留最新轮次、随机盐、短句校验值、绑定标识和有效期。由当前会话模型按[提取协议](extraction.md)筛选本轮明确、长期、非敏感的本人自述。排除第三方、引用、推测、任务指令、临时情绪和拒绝保存的内容。无可靠候选不执行写入。无需额外模型或后台服务。
+仅在本人授权本机全部普通会话后，增加 `"scope": "global"`。删除该字段即恢复仅主动调用的模式，纯全局模式产生的旧轮次随即失效。旧配置升级不自动扩大授权。全局范围只包括本机触发 UserPromptSubmit 的 Codex 主会话，不覆盖子代理、其他宿主或历史输入。共享账号无法自动区分操作者，不宜启用。
+
+提交事件只在状态目录保留最新轮次、随机盐、短句校验值、绑定标识和有效期。由当前会话模型按[提取协议](extraction.md)筛选本轮明确、长期、非敏感的本人自述。可关注经历、价值观、认知变化、习惯和稳定偏好。排除第三方、引用、代码、推测、工作指令、临时情绪、自动消息和拒绝保存的内容。无可靠候选不执行写入。无需额外模型或后台服务。
 
 收到自动暂存指引时，使用该指引给出的 `stage` 命令。以 UTF-8 标准输入提交仅含 `candidates` 的 JSON 对象，禁止把原文放入参数。每项 `evidence` 须为去掉调用前缀后，按 `。！？；` 或换行切分、去除两端空白的完整短句，最长 256 字符。保留原文条件和否定，混有隐私或不宜保存的内容则跳过。`subject` 只用简短主题名。会话由 `CODEX_THREAD_ID` 核对。一次提交所有可靠候选，下一轮、关闭或超过一小时后，旧请求失效。
 

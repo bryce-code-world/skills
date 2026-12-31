@@ -5,11 +5,11 @@ description: "通过持续访谈认识自己、维护个人档案。支持从本
 
 # 你好
 
-1.2.0 使用 schema 4。Windows 使用 PowerShell，Linux 和 macOS 使用 POSIX Shell，macOS 尚未实机验证。换设备先按[交接流程](references/dependencies.md)重新绑定。
+1.3.0 使用 schema 4。Windows 使用 PowerShell，Linux 和 macOS 使用 POSIX Shell，macOS 尚未实机验证。换设备先按[交接流程](references/dependencies.md)重新绑定。
 
 ## 触发
 
-先判断本人想谈什么。主动访谈可以只留在本次对话中，不强制建档。不把一句“你好”当作邀请。普通任务先完成原任务，只有涉及本人且有长期价值的新经历、约束、偏好或变化才考虑暂存。只处理调用 Hello 的会话，不扫描其他会话。Windows Codex 可另行注册[会话 Hook](references/hooks.md)。以 `$hello` 开启，`$hello off` 停止。默认仅预览。若本轮 Hook 明示已授权自动暂存，按[会话暂存说明](references/hooks.md)自动提取本轮本人自述并执行 stage，跳过无关和敏感内容，无需逐条询问。定期集中审核，本人明确确认前不得正式入档。安装不自动注册，后台队列仅限隔离验证。
+先判断本人想谈什么。主动访谈可以只留在本次对话中，不强制建档。不把一句“你好”当作邀请。普通任务先完成原任务，只有涉及本人且有长期价值的新经历、约束、偏好或变化才考虑暂存。仅处理本人授权范围内的当前输入，不扫描历史或其他会话。Windows Codex 可另行注册[会话 Hook](references/hooks.md)。在本机明确授权全局模式后，普通会话也自动识别，无需调用技能。`$hello off` 持续关闭当前会话，`$hello on` 恢复。未授权自动暂存时仅预览。若本轮 Hook 明示已授权自动暂存，按[会话暂存说明](references/hooks.md)自动提取本轮本人自述并执行 stage，跳过无关和敏感内容，无需逐条询问。定期集中审核，本人明确确认前不得正式入档。安装不自动注册，后台队列仅限隔离验证。
 
 ## 授权
 

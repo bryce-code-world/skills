@@ -17,6 +17,7 @@ function Get-SessionPermission {
     $state = Read-ObjectFile "$($grant.root)/09-档案管理/04-资料包管理/state.json"
     if ($state.schema_version -ne 4 -or $state.capture_mode -cnotin 'prompt','auto-stage' -or
         $state.package_id -cne $binding.package_id -or $state.subject_id -cne $binding.subject_id) { return }
+    $state | Add-Member -NotePropertyName globalSession -NotePropertyValue ($grant.scope -is [string] -and $grant.scope -ceq 'global')
     return $state
 }
 function Get-SpanDigest([string]$salt,[string]$span) {
@@ -32,7 +33,9 @@ function Invoke-SessionStage {
     $state = Get-SessionPermission
     $ticket = Read-ObjectFile $marker
     if ($data -is [array] -or @($data.PSObject.Properties.Name).Count -ne 1 -or
-        !$state -or $ticket.turn -cne $JobTurn -or $ticket.package -cne $state.package_id -or
+        !$state -or ($ticket.automatic -and !$state.globalSession) -or
+        [IO.File]::Exists([IO.Path]::Combine($PrivateDir, 'off-' + $JobSession)) -or
+        $ticket.turn -cne $JobTurn -or $ticket.package -cne $state.package_id -or
         $ticket.owner -cne $state.subject_id -or $ticket.until -lt [DateTime]::UtcNow.Ticks -or
         $data.candidates -isnot [array] -or !$data.candidates.Count -or $data.candidates.Count -gt 32) { throw 'Inactive' }
     foreach ($item in $data.candidates) {
@@ -46,7 +49,9 @@ function Invoke-SessionStage {
     $file = Join-Path $PrivateDir ([guid]::NewGuid().ToString()+'.json')
     try {
         [IO.File]::WriteAllText($file,($q | ConvertTo-Json -Depth 8 -Compress),$utf)
-        if (!(Get-SessionPermission) -or (Read-ObjectFile $marker).salt -cne $ticket.salt) { throw 'Expired' }
+        $current = Get-SessionPermission
+        if (!$current -or ($ticket.automatic -and !$current.globalSession) -or
+            (Read-ObjectFile $marker).salt -cne $ticket.salt) { throw 'Expired' }
         $result = & "$PSHOME/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PSScriptRoot/profile_store.ps1" journal --root $grant.root --input $file --confirmed
         if ($LASTEXITCODE) { throw 'Journal' }
         $reply = $result | ConvertFrom-Json
@@ -66,41 +71,62 @@ function Invoke-SessionPrompt {
         $e.prompt -isnot [string] -or $e.session_id -isnot [string] -or
         $e.session_id -cnotmatch '\A[a-zA-Z0-9_-]{1,100}\z') { return }
     $marker = [IO.Path]::Combine($PrivateDir, 'active-' + $e.session_id)
+    $off = [IO.Path]::Combine($PrivateDir, 'off-' + $e.session_id)
+    $automatic = $false
     $body = $e.prompt
     $called = $body -match '^\s*(?:\$hello|\[\$hello\]\((?:[^)\r\n]*[\\/])?hello[\\/]SKILL\.md\))(?=$|[\s，。,:：！!？?])'
     if ($called) {
         $body = $body.Substring($Matches[0].Length).Trim()
+        [void][IO.Directory]::CreateDirectory($PrivateDir)
         if ($body -match '^(off|stop|停止|关闭|停用|暂停)($|[\s。！!])') {
+            [IO.File]::WriteAllText($off,'',$utf)
             if ([IO.File]::Exists($marker)) { [IO.File]::Delete($marker) }
             return @{systemMessage='Hello 已停止处理本会话的后续输入。'}
         }
-        [void][IO.Directory]::CreateDirectory($PrivateDir)
-        [IO.File]::WriteAllText($marker,'',$utf)
-    } elseif (![IO.File]::Exists($marker)) { return }
-    elseif ((Get-Item -LiteralPath $marker).Length -gt 0) {
-        $prior = Read-ObjectFile $marker
+        if ([IO.File]::Exists($off)) { [IO.File]::Delete($off) }
         [IO.File]::WriteAllText($marker,'',$utf)
         $state = Get-SessionPermission
-        if (!$state -or $prior.package -cne $state.package_id -or $prior.owner -cne $state.subject_id) { return }
+    } else {
+        if ([IO.File]::Exists($off)) { return }
+        $automatic = ![IO.File]::Exists($marker)
+        if (!$automatic -and (Get-Item -LiteralPath $marker).Length -gt 0) {
+            $prior = Read-ObjectFile $marker
+            [IO.File]::Delete($marker)
+            $automatic = [bool]$prior.automatic
+            $state = Get-SessionPermission
+            if (!$state -or $prior.package -cne $state.package_id -or $prior.owner -cne $state.subject_id) { return }
+        } else {
+            $state = Get-SessionPermission
+            if (!$state.globalSession) {
+                if ($automatic) { return }
+                $state = $null
+            } else { $automatic = $true }
+        }
+        if ($automatic -and !$state.globalSession) { return }
     }
-    if ($called) { $state = Get-SessionPermission }
     if ($state) {
         $turn = $e.turn_id
         if ($turn -isnot [string] -or $turn -cnotmatch '\A[a-zA-Z0-9_-]{1,100}\z') { $turn = [guid]::NewGuid().ToString() }
         $salt = [guid]::NewGuid().ToString()
+        if ($body -match '别记|不要记录|不许记录|不要保存|不留档|不要采集|不要提取|不要暂存|不要存档') { $body = '' }
+        $body = $body -replace '(?ms)^\s*(```|~~~).*?(?:^\s*\1[^\r\n]*|\z)',''
+        $body = $body -replace '(?m)^[ \t]*(?:>|# |\|).*$', ''
         $spans = @(foreach ($line in ($body -split '[。！？；\r\n]')) {
             $span = $line.Trim()
             if ($span -and $span.Length -le 256 -and $span -notmatch '不要记录|不要保存|别记|不许记录|密码|口令|验证码|密钥|身份证|住址|银行卡|token|password|api[_ -]?key|sk-|[0-9]{7}|@|https?://|[<>\x00-\x1f]') {
                 Get-SpanDigest $salt $span
             }
         })
-        $ticket = @{turn=$turn;salt=$salt;spans=$spans;package=$state.package_id;owner=$state.subject_id
+        if ($automatic -and !$spans.Count) { return }
+        [void][IO.Directory]::CreateDirectory($PrivateDir)
+        $ticket = @{turn=$turn;salt=$salt;spans=$spans;package=$state.package_id;owner=$state.subject_id;automatic=$automatic
             until=[DateTime]::UtcNow.AddHours(1).Ticks}
         [IO.File]::WriteAllText($marker,($ticket | ConvertTo-Json -Compress),$utf)
+        if (!$spans.Count -and !$called) { return }
         $cmd = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$PSCommandPath+'" codex "'+$PrivateDir+'" stage '+$e.session_id+' '+$turn
         return @{hookSpecificOutput=@{hookEventName='UserPromptSubmit';additionalContext=(
-            'Hello 本轮已授权自动暂存。仅分析本轮本人明确自述的长期变化，跳过指令、转述、第三方、假设、临时信息及敏感内容。拒绝、停止或无候选时不写。' +
-            "先读取 $install/references/extraction.md 和领域矩阵。每项只含 domain、type、subject、summary、evidence、occurred。subject 不含数字及特殊符号。evidence 取去掉调用前缀后按中文句末标点、分号或换行切分的完整短句，去掉分隔符和两端空白。" +
+            'Hello 本轮已授权自动暂存。先完成原任务。仅考虑本轮本人明确自述的长期经历、价值观、认知变化、习惯和稳定偏好。排除代码、工作指令、转述、第三方、假设、临时信息、自动消息及敏感隐私。不扫描历史，不推测。拒绝、停止或无候选时跳过全部提取步骤，不读资料、不提示。' +
+            "仅有候选时读取 $install/references/extraction.md 和领域矩阵。每项只含 domain、type、subject、summary、evidence、occurred。subject 不含数字及特殊符号。evidence 取去掉调用前缀后按中文句末标点、分号或换行切分的完整短句，去掉分隔符和两端空白。" +
             '有候选须在本轮结束前自动将 {"candidates":[...]} 以 UTF-8 JSON 从标准输入送给以下命令。只写待审，无需逐项询问。不得自动入档或绕过失败，失败须告知。保留原命令参数，运行超时至少 180 秒。命令为 ' + $cmd
         )}}
     }
