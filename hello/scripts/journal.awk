@@ -147,7 +147,7 @@ function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,d
         x=ids[i]
         all=all sep quote(x) ":" record(x); sep=","
         line="- " x " · " row[x,"path"] "\n"
-        if(row[x,"status"]=="pending") inbox=inbox line
+        if(row[x,"status"]=="pending") inbox=inbox substr(line,1,length(line)-1) (row[x,"domain"]!="" && row[x,"text"]!="" ? " · " row[x,"text"] : "") "\n"
         if(x~/^S-/) sources=sources "- " x " · " row[x,"path"] " · " row[x,"status"] " · " row[x,"scope"] "\n"
         if(row[x,"status"]~/^(accepted|historical)$/ && row[x,"origin"]!="") addEvent(x,"- " x " · " row[x,"entity"] " · " row[x,"text"] "\n")
         if(row[x,"status"]=="accepted") {

@@ -5,18 +5,18 @@ description: "通过持续访谈认识自己、维护个人档案。支持从本
 
 # 你好
 
-1.1.0 使用 schema 4。Windows 使用 PowerShell，Linux 和 macOS 使用 POSIX Shell，macOS 尚未实机验证。换设备先按[交接流程](references/dependencies.md)重新绑定。
+1.2.0 使用 schema 4。Windows 使用 PowerShell，Linux 和 macOS 使用 POSIX Shell，macOS 尚未实机验证。换设备先按[交接流程](references/dependencies.md)重新绑定。
 
 ## 触发
 
-先判断本人想谈什么。主动访谈可以只留在本次对话中，不强制建档。不把一句“你好”当作邀请。普通任务先完成原任务，只有涉及本人且有长期价值的新经历、约束、偏好或变化才考虑暂存。只处理调用 Hello 的会话，不扫描其他会话。Windows Codex 可另行注册[会话 Hook](references/hooks.md)。以 `$hello` 开启，`$hello off` 停止。仅预览本轮候选，未经确认不暂存、不入档。安装不自动注册，后台队列仅限隔离验证。
+先判断本人想谈什么。主动访谈可以只留在本次对话中，不强制建档。不把一句“你好”当作邀请。普通任务先完成原任务，只有涉及本人且有长期价值的新经历、约束、偏好或变化才考虑暂存。只处理调用 Hello 的会话，不扫描其他会话。Windows Codex 可另行注册[会话 Hook](references/hooks.md)。以 `$hello` 开启，`$hello off` 停止。默认仅预览。若本轮 Hook 明示已授权自动暂存，按[会话暂存说明](references/hooks.md)自动提取本轮本人自述并执行 stage，跳过无关和敏感内容，无需逐条询问。定期集中审核，本人明确确认前不得正式入档。安装不自动注册，后台队列仅限隔离验证。
 
 ## 授权
 
 - 访谈时一次只问一件事。本人疲惫、拒答或要求停止，立即停下。尊重未知和更正，不诊断、不诱导、不把推测当结论。
 - 读取前明确用途、主体、受众和最小范围。涉及外部或非私密输出，先执行[上下文协议](references/context-contract.md)。涉及敏感信息、第三方或撤回，先读[隐私规则](references/privacy-rules.md)。禁止保存凭据、完整证件号和精确住址。对外发送逐次另行授权。
 - 需要资料包时按[存储协议](references/profile-store-contract.md)核对本人指定目录、绑定和版本。首次确认后才新建或关联。已有包先核对采集策略与可用的上次知情记录，不明时先询问。本人决定只聊、只留摘要或保存问答。暂存授权不含正式入档授权。
-- 新版写入统一用[访谈与档案更新协议](references/journal.md)，逐条预览、确认，明确根目录和版本。失败时告知未保存，不直接改文件。旧包仅按[旧版协议](references/target-protocol.md)处理，不自动迁移。运行条件和更新见[依赖说明](references/dependencies.md)。
+- 已获会话暂存授权的候选按提取协议写入待审区。其他新版写入统一用[访谈与档案更新协议](references/journal.md)，逐条预览、确认，明确根目录和版本。失败时告知未保存，不直接改文件。旧包仅按[旧版协议](references/target-protocol.md)处理，不自动迁移。运行条件和更新见[依赖说明](references/dependencies.md)。
 
 ## 模式选择
 

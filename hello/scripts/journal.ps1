@@ -303,6 +303,8 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                 Set-InterviewCursor ([string]$q.focus) $count $q.question
             }
             'extract' {
+                if ($q.session_package -and ($state.package_id -cne $q.session_package -or
+                    $state.capture_mode -cnotin 'prompt','auto-stage')) { Fail 'Session permission changed.' }
                 Write-Extraction
                 if (!$reply.added) { return $reply }
             }
@@ -398,7 +400,10 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         $inbox=@(); $sources=@(); $overview=@(); $timeline=@()
         foreach ($row in $rows.Values) {
             $line="- $($row.id) · $($row.path)"
-            if ($row.status -ceq 'pending') { $inbox+=$line }
+            if ($row.status -ceq 'pending') {
+                if ($row.domain -and $row.text) { $line += ' · ' + $row.text }
+                $inbox+=$line
+            }
             if ($row.id.StartsWith('S-')) { $sources+="$line · $($row.status) · $($row.scope)" }
             if ($row.status -cin 'accepted','historical' -and $row.origin) {
                 $timeline+="$($row.occurred) · $($row.id) · $($row.entity) · $($row.text)"

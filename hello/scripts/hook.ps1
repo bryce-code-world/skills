@@ -1,24 +1,109 @@
-﻿# Only explicit Codex session mode is for live use.
+﻿# Live Codex uses session and stage only. Other modes are isolated tests.
 param([string]$Provider,[string]$PrivateDir,[string]$Mode,[string]$JobSession,[string]$JobTurn)
 $ErrorActionPreference = 'Stop'
 $utf = [Text.UTF8Encoding]::new($false,$true)
 [Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = $utf
 $install = Split-Path $PSScriptRoot -Parent
+function Read-ObjectFile($path) { [IO.File]::ReadAllText($path,$utf) | ConvertFrom-Json }
+$permissionFile = "$install/.hello/codex-session.json"
+function Get-SessionPermission {
+    if (![IO.File]::Exists($permissionFile)) { return }
+    $grant = Read-ObjectFile $permissionFile
+    $binding = Read-ObjectFile "$install/.hello/config.json"
+    if ($grant.mode -cne 'auto-stage' -or $grant.sessions -ne $PrivateDir -or
+        $binding.config_version -ne 1 -or !$binding.package_id -or !$binding.subject_id -or
+        $grant.root -cne $binding.profile_root -or $grant.package_id -cne $binding.package_id -or
+        $grant.subject_id -cne $binding.subject_id) { return }
+    $state = Read-ObjectFile "$($grant.root)/09-档案管理/04-资料包管理/state.json"
+    if ($state.schema_version -ne 4 -or $state.capture_mode -cnotin 'prompt','auto-stage' -or
+        $state.package_id -cne $binding.package_id -or $state.subject_id -cne $binding.subject_id) { return }
+    return $state
+}
+function Get-SpanDigest([string]$salt,[string]$span) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [Convert]::ToBase64String($sha.ComputeHash($utf.GetBytes("$salt/$span"))) }
+    finally { $sha.Dispose() }
+}
+function Invoke-SessionStage {
+    if ($Provider -cne 'codex' -or $env:HELLO_INTERNAL -or $env:CODEX_THREAD_ID -cne $JobSession -or
+        $JobSession -cnotmatch '\A[a-zA-Z0-9_-]{1,100}\z' -or $JobTurn -cnotmatch '\A[a-zA-Z0-9_-]{1,100}\z') { throw 'Session' }
+    $marker = [IO.Path]::Combine($PrivateDir, 'active-' + $JobSession)
+    $data = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    $state = Get-SessionPermission
+    $ticket = Read-ObjectFile $marker
+    if ($data -is [array] -or @($data.PSObject.Properties.Name).Count -ne 1 -or
+        !$state -or $ticket.turn -cne $JobTurn -or $ticket.package -cne $state.package_id -or
+        $ticket.owner -cne $state.subject_id -or $ticket.until -lt [DateTime]::UtcNow.Ticks -or
+        $data.candidates -isnot [array] -or !$data.candidates.Count -or $data.candidates.Count -gt 32) { throw 'Inactive' }
+    foreach ($item in $data.candidates) {
+        if ($item.evidence -isnot [string] -or $ticket.spans -cnotcontains (Get-SpanDigest $ticket.salt $item.evidence) -or
+            $item.subject -isnot [string] -or $item.subject.Length -gt 40 -or $item.subject -match '[\d<>@:/\\]') { throw 'Evidence' }
+    }
+    $grant = Read-ObjectFile $permissionFile
+    $q = @{op='extract';medium='chat';quality='personal';locator="codex/$JobSession/$JobTurn"
+        version=$state.profile_version;progress=$state.progress_version;session_package=$state.package_id
+        excerpt=($data.candidates.evidence -join ' ');candidates=$data.candidates}
+    $file = Join-Path $PrivateDir ([guid]::NewGuid().ToString()+'.json')
+    try {
+        [IO.File]::WriteAllText($file,($q | ConvertTo-Json -Depth 8 -Compress),$utf)
+        if (!(Get-SessionPermission) -or (Read-ObjectFile $marker).salt -cne $ticket.salt) { throw 'Expired' }
+        $result = & "$PSHOME/powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PSScriptRoot/profile_store.ps1" journal --root $grant.root --input $file --confirmed
+        if ($LASTEXITCODE) { throw 'Journal' }
+        $reply = $result | ConvertFrom-Json
+        if (!$reply.ok) { throw 'Journal' }
+        [Console]::Write((@{ok=$true;added=$reply.added} | ConvertTo-Json -Compress))
+    } finally { [IO.File]::Delete($file) }
+}
+if ($Mode -ceq 'stage') {
+    try { Invoke-SessionStage } catch { [Console]::Error.WriteLine("Hello stage failed: $($_.InvocationInfo.ScriptLineNumber)"); exit 1 }
+    exit 0
+}
 function Invoke-SessionPrompt {
+    $state = $null
     if ($Provider -cne 'codex' -or $env:HELLO_INTERNAL -or ![IO.Path]::IsPathRooted($PrivateDir)) { return }
     $e = [Console]::In.ReadToEnd() | ConvertFrom-Json
     if ($e -is [array] -or $e.hook_event_name -cne 'UserPromptSubmit' -or $e.agent_type -or $e.agent_id -or
         $e.prompt -isnot [string] -or $e.session_id -isnot [string] -or
         $e.session_id -cnotmatch '\A[a-zA-Z0-9_-]{1,100}\z') { return }
     $marker = [IO.Path]::Combine($PrivateDir, 'active-' + $e.session_id)
-    if ($e.prompt -match '^\s*(?:\$hello|\[\$hello\]\((?:[^)\r\n]*[\\/])?hello[\\/]SKILL\.md\))(?=$|[\s，。,:：！!？?])') {
-        if ($e.prompt.Substring($Matches[0].Length).Trim() -match '^(off|stop|停止|关闭|停用|暂停)($|[\s。！!])') {
+    $body = $e.prompt
+    $called = $body -match '^\s*(?:\$hello|\[\$hello\]\((?:[^)\r\n]*[\\/])?hello[\\/]SKILL\.md\))(?=$|[\s，。,:：！!？?])'
+    if ($called) {
+        $body = $body.Substring($Matches[0].Length).Trim()
+        if ($body -match '^(off|stop|停止|关闭|停用|暂停)($|[\s。！!])') {
             if ([IO.File]::Exists($marker)) { [IO.File]::Delete($marker) }
             return @{systemMessage='Hello 已停止处理本会话的后续输入。'}
         }
         [void][IO.Directory]::CreateDirectory($PrivateDir)
-        if (![IO.File]::Exists($marker)) { [IO.File]::Open($marker,'CreateNew').Dispose() }
+        [IO.File]::WriteAllText($marker,'',$utf)
     } elseif (![IO.File]::Exists($marker)) { return }
+    elseif ((Get-Item -LiteralPath $marker).Length -gt 0) {
+        $prior = Read-ObjectFile $marker
+        [IO.File]::WriteAllText($marker,'',$utf)
+        $state = Get-SessionPermission
+        if (!$state -or $prior.package -cne $state.package_id -or $prior.owner -cne $state.subject_id) { return }
+    }
+    if ($called) { $state = Get-SessionPermission }
+    if ($state) {
+        $turn = $e.turn_id
+        if ($turn -isnot [string] -or $turn -cnotmatch '\A[a-zA-Z0-9_-]{1,100}\z') { $turn = [guid]::NewGuid().ToString() }
+        $salt = [guid]::NewGuid().ToString()
+        $spans = @(foreach ($line in ($body -split '[。！？；\r\n]')) {
+            $span = $line.Trim()
+            if ($span -and $span.Length -le 256 -and $span -notmatch '不要记录|不要保存|别记|不许记录|密码|口令|验证码|密钥|身份证|住址|银行卡|token|password|api[_ -]?key|sk-|[0-9]{7}|@|https?://|[<>\x00-\x1f]') {
+                Get-SpanDigest $salt $span
+            }
+        })
+        $ticket = @{turn=$turn;salt=$salt;spans=$spans;package=$state.package_id;owner=$state.subject_id
+            until=[DateTime]::UtcNow.AddHours(1).Ticks}
+        [IO.File]::WriteAllText($marker,($ticket | ConvertTo-Json -Compress),$utf)
+        $cmd = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$PSCommandPath+'" codex "'+$PrivateDir+'" stage '+$e.session_id+' '+$turn
+        return @{hookSpecificOutput=@{hookEventName='UserPromptSubmit';additionalContext=(
+            'Hello 本轮已授权自动暂存。仅分析本轮本人明确自述的长期变化，跳过指令、转述、第三方、假设、临时信息及敏感内容。拒绝、停止或无候选时不写。' +
+            "先读取 $install/references/extraction.md 和领域矩阵。每项只含 domain、type、subject、summary、evidence、occurred。subject 不含数字及特殊符号。evidence 取去掉调用前缀后按中文句末标点、分号或换行切分的完整短句，去掉分隔符和两端空白。" +
+            '有候选须在本轮结束前自动将 {"candidates":[...]} 以 UTF-8 JSON 从标准输入送给以下命令。只写待审，无需逐项询问。不得自动入档或绕过失败，失败须告知。保留原命令参数，运行超时至少 180 秒。命令为 ' + $cmd
+        )}}
+    }
     return @{hookSpecificOutput=@{
         hookEventName='UserPromptSubmit'
         additionalContext='本会话已调用 $hello。按 hello/SKILL.md 和 references/extraction.md 先完成当前任务，仅从本轮本人明确自述中识别长期变化。排除转述、指令、第三方、临时参数和敏感细节。不扫描历史，不另调模型。仅在私密对话中逐条预览候选，未经本人明确确认不得暂存或入档。无候选则不提，拒绝或停止时立即停止。'
@@ -31,7 +116,7 @@ if ($Mode -ceq 'session') {
     } catch { [Console]::Write('{"systemMessage":"Hello 本轮未运行，请检查事件格式与会话目录权限。"}') }
     return
 }
-function Read-ObjectFile($path) { [IO.File]::ReadAllText($path,$utf) | ConvertFrom-Json }
+
 function Test-Grant {
     if ($Mode -eq 'worker' -and (!(Test-Running) -or ![IO.File]::Exists("$base/$JobSession.$JobTurn.ready"))) { return $false }
     if ($approved -and !$approved.Equals([IO.File]::ReadAllText("$PrivateDir/approved.txt",$utf))) { return $false }

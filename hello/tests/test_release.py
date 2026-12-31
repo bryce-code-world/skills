@@ -17,7 +17,7 @@ SKILL = journal.SKILL
 WIN = os.name == "nt"
 NATIVE = "ps1" if WIN else "sh"
 WSL = os.environ.get("HELLO_TEST_WSL") if WIN else None
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 def install(dest):

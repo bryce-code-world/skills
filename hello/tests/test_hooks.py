@@ -158,6 +158,61 @@ cat "$d/result"
         self.assertFalse(send(TEXT))
         self.assertIn("hookSpecificOutput", send("$hello"))
 
+    @unittest.skipUnless(WIN, "Windows session staging")
+    def test_codex_session_stage(self):
+        markers = self.run_dir / "markers"
+        cmd = RUN + [self.app / "scripts/hook.ps1", "codex", markers]
+        admin = self.root / "09-档案管理/02-审核与核实"
+        inbox = admin / "待确认信息.md"
+        index = admin / "候选处置索引.json"
+        overview = self.root / "个人全景档案.md"
+        original = overview.read_bytes()
+        grant = self.app / ".hello/codex-session.json"
+        permission = dict(mode="auto-stage", sessions=str(markers), **{
+            k: self.policy[k] for k in ("root", "package_id", "subject_id")})
+
+        def submit(prompt, turn):
+            event = dict(hook_event_name="UserPromptSubmit", session_id="a", turn_id=turn, prompt=prompt)
+            data = subprocess.check_output(cmd + ["session"], input=json.dumps(event).encode())
+            return json.loads(data or b"{}").get("hookSpecificOutput", {}).get("additionalContext", "")
+
+        def stage(turn, ok=False, item=ITEM, sid="a"):
+            result = subprocess.run(cmd + ["stage", sid, turn], capture_output=True,
+                                    env=dict(os.environ, CODEX_THREAD_ID=sid),
+                                    input=json.dumps(dict(candidates=[item])).encode())
+            self.assertNotIn(TEXT.encode(), result.stdout + result.stderr)
+            self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+
+        dump(grant, permission)
+        self.assertFalse(submit(TEXT, "t0"))
+        stage("t0")
+        context = submit("$hello " + TEXT + "。", "t1")
+        self.assertIn("stage", context)
+        self.assertNotIn(TEXT, context)
+        self.assertNotIn(TEXT.encode(), (markers / "active-a").read_bytes())
+        stage("t1", sid="b")
+        stage("t1", item=dict(ITEM, evidence="其他内容"))
+        stage("t1", item=dict(ITEM, op="accept"))
+        self.assertNotIn(TEXT.encode(), index.read_bytes())
+        stage("t1", True)
+        self.assertIn(ITEM["summary"], inbox.read_text(encoding="utf8"))
+        submit(TEXT, "t2")
+        stage("t1")
+        stage("t2", True)
+        rows = json.loads(index.read_bytes())
+        self.assertEqual(sum(r["status"] == "pending" for r in rows.values()), 1)
+        self.assertFalse(any(r["status"] == "accepted" for r in rows.values()))
+        self.assertEqual(original, overview.read_bytes())
+        submit("密码" + TEXT, "t3")
+        stage("t3", item=dict(ITEM, evidence="密码" + TEXT))
+        submit(TEXT, "t4")
+        dump(grant, dict(permission, package_id="foreign"))
+        stage("t4")
+        dump(grant, permission)
+        submit("$hello off", "t5")
+        stage("t4")
+        self.assertFalse(submit(TEXT, "t6"))
+
     def test_lifecycle_codex(self):
         self.lifecycle("codex")
 
