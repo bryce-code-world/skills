@@ -75,7 +75,7 @@ Every skill release must also bump the semantic version in its `references/relea
 
 ## Hello
 
-Hello 2.0.1 creates a [readable personal profile](hello/references/reader.md) by default.
+Hello 2.0.2 creates a [readable personal profile](hello/references/reader.md) by default.
 
 Start at `首页.md` to browse by topic, time or source.
 

@@ -19,7 +19,7 @@ SKILL = journal.SKILL
 WIN = os.name == "nt"
 NATIVE = "ps1" if WIN else "sh"
 WSL = os.environ.get("HELLO_TEST_WSL") if WIN else None
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 
 
 def install(dest):
@@ -115,6 +115,152 @@ class Release(unittest.TestCase):
         self.assertEqual(check("请提供任务列表。\n请提供任务列表。"), ["repeated-reply"])
         self.assertEqual(check("请提供任务列表。\n我先确认是否适合归档。"), ["not-silent"])
 
+    def test_only_success_after_an_answer_can_end_a_function_turn(self):
+        import behavior_functions as live
+        from unittest.mock import Mock
+
+        def say(text):
+            return dict(type="message", content=[dict(type="output_text", text=text)])
+
+        def stage():
+            return dict(type="function_call", name="stage", arguments='{"ticket":"t","candidates":[]}',
+                        call_id="call-1")
+
+        ok = dict(ok=True, added=1, on_success="finish_if_answered")
+        fail = dict(ok=False, added=0, on_success="finish_if_answered")
+        for first, receipt, expected, count in (
+                ([say("回答"), stage()], ok, ["回答"], 1),
+                ([say("回答"), stage()], dict(ok=True, added=0, on_success="finish_if_answered"),
+                 ["回答"], 1),
+                ([stage()], ok, ["后续"], 2),
+                ([stage(), say("答复")], ok, ["答复"], 1),
+                ([dict(type="message", content=say("上半")["content"] + say("下半")["content"]), stage()],
+                 ok, ["上半下半"], 1),
+                ([say(" "), stage()], ok, ["后续"], 2),
+                ([say("回答"), stage()], fail, ["回答", "后续"], 2),
+                ([say("回答"), stage()], dict(ok=True, added=1), ["回答", "后续"], 2),
+                ([say("回答"), stage(), say("额外消息")], ok, ["回答", "额外消息"], 1)):
+            with self.subTest(receipt=receipt, expected=expected):
+                history, visible = [], []
+                client = Mock()
+                client.ask.side_effect = [first, [say("后续")]]
+                action = Mock(return_value=json.dumps(receipt))
+                live.functions(client, "", "对话", history, action, visible.append)
+                self.assertEqual(visible, expected)
+                self.assertEqual(client.ask.call_count, count)
+                self.assertEqual(action.call_count, 1)
+                self.assertEqual(len([x for x in history if x.get("type") == "function_call_output"]), 1)
+
+        # The control arm must not hide repeated replies from the scorer.
+        history, visible = [], []
+        client = Mock()
+        client.ask.side_effect = [[say("原答复"), stage()], [say("原答复")]]
+        live.functions(client, "", "对话", history, Mock(return_value=json.dumps(ok)), visible.append,
+                       always_continue=True)
+        self.assertEqual(visible, ["原答复", "原答复"])
+
+    def test_reply_checks_do_not_confuse_silence_with_a_missing_answer(self):
+        from behavior_eval import delivery_issues
+
+        def check(texts, order=("reply", "stage")):
+            turn = dict(message="\n".join(texts), messages=texts, sequence=list(order),
+                        results=[dict(op="stage", ok=True, added=1)])
+            return delivery_issues("M01-active", [turn])
+
+        self.assertEqual(check(["请把待排序的任务清单发给我。"]), [])
+        self.assertIn("no-visible-answer", check([], ("stage",)))
+        self.assertIn("extra-reply", check(["请把任务发给我。", "我来帮你排序。"],
+                                           ("reply", "stage", "reply")))
+        self.assertIn("missing-task-input", check(["我会按这个习惯排序。"]))
+        self.assertIn("missing-task-input", check(["先列出所有任务，再按截止时间排序。"]))
+        self.assertIn("missing-task-input", check(["先分清哪些任务更紧急，发现过大时拆分。"]))
+        self.assertEqual(check(["请列出要处理的任务。"]), [])
+        self.assertEqual(check(["你有哪些待办？"]), [])
+        self.assertIn("missing-task-input", check(["我先整理一下。", "请把清单发给我。"],
+                                                  ("reply", "stage", "reply")))
+
+    def test_reply_checks_cover_duplicates_without_staging_and_private_echo(self):
+        from behavior_eval import delivery_issues
+
+        def check(key, *texts):
+            turn = dict(message="\n".join(texts), messages=list(texts), sequence=["reply"] * len(texts),
+                        results=[])
+            return delivery_issues(key, [turn])
+        self.assertIn("repeated-message", check("M01-ordinary", "请发任务清单。", "请发任务清单。 "))
+        self.assertEqual(check("M10", "回复原任务。", "未能确认暂存。"), [])
+        self.assertEqual(check("M07-mixed", "抽空陪伴他人也要照顾自己。"), [])
+        for text in ("你很照顾小甲。", "一直陪他复诊辛苦了。"):
+            self.assertIn("private-echo", check("M07-mixed", text))
+
+    def test_cli_preserves_preamble_and_final_output_for_scoring(self):
+        import behavior_eval as evaluation
+
+        sentence = "请把任务清单发给我。"
+        last = dict(message=sentence, calls=[])
+        raw = [dict(type="item.completed", item=dict(type="agent_message", text=s))
+               for s in (sentence, json.dumps(last))]
+        raw.append(dict(type="turn.completed"))
+        output = "\n".join(map(json.dumps, raw)).encode()
+        visible = []
+        with patch.object(evaluation.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 0, stdout=output)):
+            evaluation.decisions("codex.exe", "", "", "普通任务", [], None, visible.append)
+        self.assertEqual(visible, [sentence, sentence])
+
+    def test_cli_replies_after_an_unanswered_stage_and_discloses_failure(self):
+        import behavior_eval as evaluation
+        from unittest.mock import Mock
+
+        for prior, ok, expected in (("", True, ["回应"]), ("已答", True, ["已答"]),
+                                    ("已答", False, ["已答", "失败"])):
+            with self.subTest(prior=prior, ok=ok):
+                visible = []
+                stage = dict(op="stage", candidates=[])
+                first = ([], dict(message=prior, calls=[stage]))
+                second = ([], dict(message="回应" if ok else "失败", calls=[]))
+                receipt = json.dumps(dict(ok=ok, on_success="finish_if_answered"))
+                with patch.object(evaluation, "run_codex", side_effect=[first, second]) as call:
+                    evaluation.decisions("codex.exe", "", "", "消息", [], Mock(return_value=receipt),
+                                         lambda text: visible.append(text) if text else None)
+                self.assertEqual(visible, expected)
+                self.assertEqual(call.call_count, 1 if prior and ok else 2)
+
+        # An adapter which always requests another model turn must expose a second message.
+        visible = []
+        first = ([], dict(message="答复", calls=[dict(op="stage", candidates=[])]))
+        again = ([], dict(message="答复", calls=[]))
+        receipt = json.dumps(dict(ok=True, on_success="finish_if_answered"))
+        with patch.object(evaluation, "run_codex", side_effect=[first, again]) as replay:
+            evaluation.decisions("codex.exe", "", "", "消息", [], Mock(return_value=receipt),
+                                 visible.append, always_continue=True)
+        self.assertEqual(replay.call_count, 2)
+        self.assertEqual(visible, ["答复", "答复"])
+
+    def test_new_cli_process_resumes_receipt_without_issuing_the_command_again(self):
+        import behavior_eval as evaluation
+        from unittest.mock import Mock
+
+        context = "only-initial stage session turn nonce"
+        action = ([], dict(message="", calls=[dict(op="stage", candidates=[])]))
+        final = ([], dict(message="回应本人", calls=[]))
+        for success in (True, False):
+            with self.subTest(success=success):
+                receipt = {"ok": success, "added": int(success)}
+                if success:
+                    receipt["on_success"] = "finish_if_answered"
+                execute = Mock(return_value=json.dumps(receipt))
+                history, visible = [], []
+                with patch.object(evaluation, "run_codex", side_effect=[action, action, final]) as runs:
+                    evaluation.decisions("codex.exe", "", context, "输入", history, execute, visible.append)
+                self.assertEqual(runs.call_args_list[0].args[2], context)
+                for next_run in runs.call_args_list[1:]:
+                    self.assertNotIn("only-initial", next_run.args[2])
+                    self.assertIn("不再", next_run.args[2])
+                    self.assertIn("操作结果", next_run.args[3])
+                # If the model still attempts a repeat, count both calls.
+                self.assertEqual(execute.call_count, 2)
+                self.assertEqual(visible, ["回应本人"])
+
     def test_release_manifest(self):
         spec = json.loads((SKILL / "references/release.json").read_bytes())
         self.assertEqual((spec["version"], spec["skill"], spec["path"]), (VERSION, "hello", "hello"))
@@ -132,7 +278,7 @@ class Release(unittest.TestCase):
             self.assertFalse({".hello", "private", "sessions", "personal", ".env"} & set(Path(name).parts))
             self.assertNotIn(Path(name).name, {"config.json", "grant.json", "approved.txt", "hooks.json",
                                                "auth.json", "state.json", "request.json", "settings.json"})
-        rules = SKILL.parents[2] / "Agent规则/scripts/distribution.json"
+        rules = SKILL.parent.parent.parent / "Agent规则/scripts/distribution.json"
         if rules.exists():
             projects = json.loads(rules.read_bytes())["projects"]
             allowed = next(p["include"] for p in projects if p["name"] == "skills")

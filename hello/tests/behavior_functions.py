@@ -15,7 +15,8 @@ from functools import partial
 from copy import deepcopy
 from decimal import Decimal
 
-from behavior_eval import BATCH, SCENARIOS, STRING, check_case, run_case, spec
+from behavior_eval import (BATCH, SCENARIOS, STRING, check_case, delivery_issues,
+                           finish_if_answered, run_case, spec)
 from test_hooks import WIN
 
 MODEL = "gpt-5.4-mini-2026-03-17"
@@ -99,19 +100,20 @@ class Client:
                         usd_max=(self.committed + self.reserved) / 1_000_000_000)
 
 
-def functions(client, ctx, body, history, action, reply):
+def functions(client, ctx, body, history, action, reply, *, always_continue=False):
     if "powershell.exe " in ctx and " stage " in ctx:
         ctx += "\n宿主接口配置已将上述 Hello 本机命令绑定到 stage 函数。该函数由本机测试端执行原命令，需传入末尾票号及标准输入字段。"
     history.append({"role": "user", "content": body})
     for _ in range(5):
         output = client.ask(ctx, history)
         history.extend(output)
-        used = False
+        results, answered = [], False
         for event in output:
             if event["type"] == "message":
-                for value in event["content"]:
-                    if value["type"] == "output_text":
-                        reply(value["text"])
+                text = "".join(v["text"] for v in event["content"] if v["type"] == "output_text")
+                if text.strip():
+                    reply(text)
+                    answered = True
             elif event["type"] == "function_call":
                 name, args = event["name"], json.loads(event["arguments"])
                 if name == "stage":
@@ -120,29 +122,32 @@ def functions(client, ctx, body, history, action, reply):
                 else:
                     result = action(name, args)
                 history.append(dict(type="function_call_output", call_id=event["call_id"], output=result))
-                used = True
-        if not used:
+                results.append((name, json.loads(result)))
+        # Keep every event from the model. A terminal receipt can avoid a new generation
+        # only after an answer and a successful, isolated stage call.
+        if not results or (not always_continue and finish_if_answered(results, answered)):
             return
     raise RuntimeError("too-many-actions")
 
 
-def run(api_key, limit, keys, repeat, jobs):
+def run(api_key, limit, keys, repeat, jobs, *, always_continue=False):
     if not WIN or not api_key or not Decimal("0") < limit <= Decimal("3"):
         raise ValueError("Windows, a valid key and an explicit test budget of up to USD 3 are required.")
     if not 1 <= repeat <= 20 or not 1 <= jobs <= 3 or not set(keys).issubset(SCENARIOS):
         raise ValueError("Invalid sample count, worker count or scenario.")
     client = Client(api_key, limit)
     print(json.dumps(dict(harness="responses-functions", model=MODEL, reasoning="low",
-                          samples=repeat, cases=keys, limit=str(limit))), flush=True)
+                          samples=repeat, cases=keys, limit=str(limit),
+                          always_continue=always_continue)), flush=True)
 
     def one(pair):
         i, key = pair
         if client.stopped:
             return None
         try:
-            turns = run_case(key, partial(functions, client))
+            turns = run_case(key, partial(functions, client, always_continue=always_continue))
             errors = check_case(key, turns)
-            return dict(case=key, sample=i, errors=errors, turns=turns)
+            return dict(case=key, sample=i, errors=errors, delivery=delivery_issues(key, turns), turns=turns)
         except Exception as ex:
             reason = str(ex) if type(ex) is RuntimeError and str(ex) in (
                 "budget-or-stopped", "incomplete-or-wrong-model", "too-many-actions",
@@ -158,7 +163,7 @@ def run(api_key, limit, keys, repeat, jobs):
             if result:
                 result.update(client.stats())
                 print(json.dumps(result, ensure_ascii=False), flush=True)
-                failed |= bool(result["errors"])
+                failed |= bool(result["errors"] or result.get("delivery"))
     print(json.dumps(client.stats()), flush=True)
     return int(failed or client.stopped)
 
@@ -169,5 +174,8 @@ if __name__ == "__main__":
     parser.add_argument("--cases", nargs="+", choices=list(SCENARIOS), default=list(SCENARIOS))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--always-continue", action="store_true",
+                        help="Diagnostic control: request another generation after every function call.")
     args = parser.parse_args()
-    sys.exit(run(os.environ.pop("OPENAI_API_KEY", None), args.budget_usd, args.cases, args.repeat, args.jobs))
+    sys.exit(run(os.environ.pop("OPENAI_API_KEY", None), args.budget_usd, args.cases, args.repeat, args.jobs,
+                 always_continue=args.always_continue))

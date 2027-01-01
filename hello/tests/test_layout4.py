@@ -178,7 +178,7 @@ class LayoutTests(unittest.TestCase):
         self.assertFalse((self.base / "missing").exists())
 
     def test_distribution(self):
-        rules = SKILL.parents[2] / "Agent规则/scripts/distribution.json"
+        rules = SKILL.parent.parent.parent / "Agent规则/scripts/distribution.json"
         if not rules.exists():
             self.skipTest("Only in the source repository")
         config = json.loads(rules.read_bytes())

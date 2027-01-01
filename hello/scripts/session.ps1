@@ -192,11 +192,13 @@ function Get-SessionRequest($Request,$Candidates) {
         if ($span -isnot [string] -or $span -cnotmatch '\A[A-Za-z0-9+/]{43}=\z') { throw 'Invalid proof' }
     }
     # Keep batch order, but ignore object key order on a retry. Never discard unknown fields.
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $canonical = foreach ($item in $Candidates) {
         $names = @($item.PSObject.Properties.Name)
         if ($names.Count -ne 6 -or ($names | Where-Object { $_ -cnotin 'domain','type','subject','summary','evidence','occurred' })) { throw 'Unexpected field' }
         Assert-SessionText $item 'domain type subject summary evidence'
         if ($item.occurred -isnot [string]) { throw 'Invalid date' }
+        if (!$seen.Add($item.evidence)) { throw 'Repeated session evidence' }
         if ($item.evidence -isnot [string] -or !$item.evidence.Equals($item.summary) -or
             $t.spans -cnotcontains (Get-SpanDigest $t.salt $item.evidence) -or
             $item.subject -isnot [string] -or $item.subject.Length -gt 40 -or

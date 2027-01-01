@@ -318,11 +318,22 @@ class Session(unittest.TestCase):
         at_limit = self.issue(long + "。" + long + "乙")
         self.denied(at_limit, [item(long + "乙")])
         self.check(self.run_stage(at_limit, [item(long)]), 1)
-        turn = self.issue(ONE)
-        items = [item(subject="测试" + chr(0x4e00+n)) for n in range(33)]
+        samples = [f"我每周练习第{n + 1}种乐器" for n in range(33)]
+        turn = self.issue("。".join(samples))
+        items = [item(s, subject="测试" + chr(0x4e00+n)) for n, s in enumerate(samples)]
         self.denied(turn, items)
         self.check(self.run_stage(turn, items[:32]), 32)
         self.assertFalse(any(r["status"] == "accepted" for r in self.rows()))
+
+    def test_a_single_utterance_is_not_two_different_candidates(self):
+        sentence = "我并不热衷跑步，只有出差时才会跑"
+        ticket = self.issue(sentence + "。" + TWO)
+        first = item(sentence, type="belief", subject="跑步意愿")
+        second = item(sentence, type="fact", subject="运动场景")
+        self.denied(ticket, [first, second])
+        self.denied(ticket, [first, item(TWO), first])
+        self.check(self.run_stage(ticket, [first, item(TWO)]), 2)
+        self.assertCountEqual([r["text"] for r in self.rows() if r.get("domain")], [sentence, TWO])
 
     def test_d01_matrix(self):
         for policy in ("prompt", "auto-stage", "explicit"):
@@ -506,6 +517,114 @@ class Session(unittest.TestCase):
         for text in ("今天我终于决定开始学游泳", "我一直习惯按日期排序", "我从去年开始做志愿者"):
             with self.subTest(text=text):
                 self.issue(text)
+
+    def test_preview_requires_consent_while_authorized_events_keep_relative_dates(self):
+        start = "我上个月开始练书法"
+        routine = "我每周五都会去图书馆"
+        for text in (start, "我最近刚停止夜班", "我从去年开始做志愿者"):
+            with self.subTest(text=text):
+                ctx = self.prompt(text)
+                self.assertIn("新事件", ctx)
+                self.assertIn("相对时间", ctx)
+                self.assertNotIn(text, ctx)
+                self.assertIn(" stage ", ctx)
+        hint = self.prompt("同事的病情变化了。" + routine)
+        self.assertIn("规律活动", hint)
+        self.assertIn("第2句", hint)
+        self.assertNotIn(routine, hint)
+        ticket = self.issue(start)
+        self.denied(ticket, [item(start, type="event", occurred="2027-01-01")])
+        self.check(self.run_stage(ticket, [item(start, type="event")]), 1)
+        self.assertNotIn(" stage ", self.prompt("只聊不存。" + start))
+        self.grant.unlink()
+        preview = self.prompt("$hello 帮我整理今天的计划。" + routine)
+        self.assertIn("愿意", preview)
+        self.assertIn("暂存待审", preview)
+        self.assertNotIn(" stage ", preview)
+        self.assertNotIn(routine, preview)
+
+    def test_review_task_is_not_blocked_by_extraction_and_privacy_skip_is_quiet(self):
+        for body in ("$hello 帮我看看待审清单里有哪些条目", "帮我看看我的个人档案",
+                     "请查看本人的待审项", "$hello 查询待确认候选"):
+            with self.subTest(body=body):
+                hint = self.prompt(body)
+                self.assertIn("查阅", hint)
+                self.assertIn("核实", hint)
+                self.assertNotIn("不得调用档案工具", hint)
+                self.assertNotIn(" stage ", hint)
+                self.assertFalse((self.sessions / "ticket-a").exists())
+        mixed = "朋友生病后，我每周陪他复诊"
+        hint = self.prompt(mixed)
+        self.assertIn("不复述", hint)
+        self.assertIn("不调用", hint)
+        self.assertNotIn(mixed, hint)
+        self.assertNotIn(" stage ", hint)
+        self.assertFalse((self.sessions / "ticket-a").exists())
+        self.assertNotIn("查阅", self.prompt("帮我处理引文『帮我查看个人档案』"))
+        self.assertFalse(self.prompt("只聊不存。帮我查看个人档案"))
+
+    def test_one_reply_contract_and_replay(self):
+        statement = "我每周末都去游泳"
+        task = "帮我整理一下流程"
+        for order in ((task, statement), (statement, task)):
+            ctx = self.prompt("。".join(order))
+            self.assertIn("先答原任务", ctx)
+            self.assertIn("只答一次", ctx)
+            self.assertNotIn("只有自述", ctx)
+            self.assertIn("在调用前", ctx)
+            self.assertNotIn(statement, ctx)
+            self.assertNotIn(task, ctx)
+            self.assertIn("第" + str(order.index(statement) + 1) + "句", ctx)
+        ctx = self.prompt(statement)
+        self.assertIn("只有自述", ctx)
+        self.assertNotIn("在调用前", ctx)
+        self.assertIn("未能确认暂存", ctx)
+        ticket = self.issue(statement)
+        for replayed in (False, True):
+            r = self.run_stage(ticket, [item(statement)])
+            self.check(r, 1)
+            result = json.loads(r.stdout)
+            self.assertEqual(bool(result.get("replayed")), replayed)
+            self.assertEqual(result["on_success"], "finish_if_answered")
+            self.assertNotIn(statement.encode(), r.stdout)
+            if replayed:
+                self.assertIn("未重复写入", result["guidance"])
+                self.assertEqual(snapshot(self.root), before_retry)
+            else:
+                before_retry = snapshot(self.root)
+        self.assertEqual([r["text"] for r in self.rows() if r.get("domain")], [statement])
+        self.denied(ticket, [item(TWO)])
+
+    def test_task_order_only_governs_hello(self):
+        for task in ("帮我查询物流进度", "麻烦你翻译这份文件", "请把数据按金额排序", "请帮我找明天的航班"):
+            with self.subTest(task=task):
+                hint = self.prompt(task + "。" + TWO)
+                self.assertIn("先答原任务", hint)
+                self.assertIn("原任务工具", hint)
+                self.assertIn("只答一次", hint)
+                self.assertNotIn(task, hint)
+        hint = self.prompt(ONE + "。" + ONE + "。" + TWO)
+        self.assertIn("相同原句", hint)
+        self.assertNotIn(TWO, hint)
+
+    def test_privacy_in_neighbor_sentence_does_not_cancel_safe_evidence(self):
+        private = "同事在复诊"
+        for pos, safe in enumerate(("我每周都预留时间读书", "我每周五参加读书会")):
+            slices = [safe, private] if pos == 0 else [private, safe]
+            body = "。".join(slices)
+            ctx = self.prompt(body)
+            self.assertIn("逐句独立", ctx)
+            self.assertIn(f"第{pos + 1}句", ctx)
+            self.assertNotIn(f"第{2 - pos}句", ctx)
+            for text in slices:
+                self.assertNotIn(text, ctx)
+            ticket = self.issue(body)
+            self.denied(ticket, [item(private)])
+            self.denied(ticket, [item(safe), item(private)])
+            self.check(self.run_stage(ticket, [item(safe)]), 1)
+            self.assertNotIn(" stage ", self.prompt("，".join(slices)))
+        self.assertEqual([r["status"] for r in self.rows() if r.get("domain")], ["pending"] * 2)
+        self.assertNotIn(private, str(self.rows()))
 
     def test_complex_sentences_located_without_private_text(self):
         condition = "我并不喜欢晨跑，只有出差时才会跑"

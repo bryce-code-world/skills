@@ -85,7 +85,7 @@ https://github.com/bryce-code-world/skills/tree/main/ai-multi-media-kit
 
 ## 你好
 
-Hello 2.0.1 默认建立[本人可读的个人档案](hello/references/reader.md)。
+Hello 2.0.2 默认建立[本人可读的个人档案](hello/references/reader.md)。
 
 从 `首页.md` 按生活主题、时间或来源查找。
 
