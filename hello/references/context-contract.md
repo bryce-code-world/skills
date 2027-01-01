@@ -22,7 +22,9 @@ schema 4 和 5 在下述用途和授权核对通过后，按[授权输出](journ
 
 目标包可由宿主注入上述包级元数据，或先读取只含以下最小字段的 metadata-only manifest：`package_id`、`subject_id`、`owner`、`audience`、`layout` 和 `schema_version`/`layout_version`。manifest 不得包含声明、事件、决策、候选、原始表达或其他个人资料内容；这一步不算生成上下文。旧 schema 没有该 manifest 时，仅可在迁移阶段让用户明确提供并核对主体、所有者、根目录和受众。若两者都无法取得，协议在任何内容读取前暂停，不得用默认路径、文件名或整篇档案猜测主体。
 
-读取限制：目标适配器的 `status` 和 `record-disclosure` 仍可能为校验而受控读取资料包元数据、进度、候选和日志；`record-disclosure` 不是 metadata-only 入口。远端分支若没有宿主注入或目标 metadata-only 状态来源，必须在读取个人正文前暂停，不能把调用 `status`/`record-disclosure` 当作已经满足最小读取协议。
+schema 4、5 的 `status` 仅核对元数据。获准后按清单读取必要且已确认的内容。`journal context` 等操作可能在本机核对整包文件摘要，须先获准进行相应本地校验。不能执行整包核对时仅使用本人明确提供的内容。
+
+兼容旧布局的 `status` 和 `record-disclosure` 可能读取进度、候选或日志。缺少可信的纯元数据来源时，在读取个人正文前暂停，不用披露命令代替最小读取授权。
 
 ## 生成前判定清单（强制）
 

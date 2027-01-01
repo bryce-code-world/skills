@@ -140,7 +140,7 @@ EOF
   mkdir "$stage" || fail 'Cannot prepare changes.'
   HELLO_MATERIAL="$material" LC_ALL=C awk -v materialHash="$material_hash" -v mode=journal -v schema="$spec" -v request="$INPUT" -v root="$ROOT" -v old="$old" \
       -v now="$(utc_now)" -v pkg="$pkg" -v subid="$subid" -v pv="$pv" -v cv="$cv" -v capture="$capture" \
-      -v stage="$stage" -v archive="$archive" -v work="$work" -v hashes="$work/hashes" \
+      -v stage="$stage" -v archive="$archive" -v work="$work" -v hashPath="$work/hashes" \
       -v layoutVersion="$layout_version" -v matrixTemplate="$matrix_template" \
       -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/reader.awk" -f "$SCRIPT_DIR/judgment.awk" -f "$SCRIPT_DIR/interview.awk" -f "$SCRIPT_DIR/history.awk" -f "$SCRIPT_DIR/extraction.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
   if [ -s "$work/changes" ]; then

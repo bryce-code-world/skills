@@ -2,6 +2,7 @@
 import fnmatch
 import json
 import os
+from decimal import Decimal
 from pathlib import Path
 import re
 import shutil
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import unquote
 
 import test_journal as journal
@@ -17,7 +19,7 @@ SKILL = journal.SKILL
 WIN = os.name == "nt"
 NATIVE = "ps1" if WIN else "sh"
 WSL = os.environ.get("HELLO_TEST_WSL") if WIN else None
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 
 
 def install(dest):
@@ -66,6 +68,52 @@ class Release(unittest.TestCase):
         new_keys = re.findall(keys, matrix[matrix.index("## 访谈主题"):])
         self.assertEqual(len(new_keys), 48)
         self.assertEqual(new_keys, re.findall(keys, old))
+
+    def test_live_evaluation_is_opt_in_and_budgeted(self):
+        import behavior_functions as live
+        with patch.object(live.http.client, "HTTPSConnection") as connect:
+            with self.assertRaises(ValueError):
+                live.run("synthetic", Decimal("3.01"), ["M01-global"], 1, 1)
+            client = live.Client("synthetic", Decimal("0.001"))
+            with self.assertRaisesRegex(RuntimeError, "budget-or-stopped"):
+                client.ask("", [])
+            connect.assert_not_called()
+            client = live.Client("synthetic", Decimal("0.1"))
+            connection = connect.return_value
+            response = connection.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(dict(
+                status="completed", model=live.MODEL, output=[],
+                usage=dict(input_tokens=1000, output_tokens=100))).encode()
+            self.assertEqual(client.ask("only mock data", []), [])
+            self.assertAlmostEqual(client.stats()["usd_max"], .0012)
+            self.assertEqual(connect.call_args.args[0], "api.openai.com")
+            self.assertFalse(json.loads(connection.request.call_args.args[2])["store"])
+            response.status = 503
+            with self.assertRaisesRegex(RuntimeError, "HTTP-503"):
+                client.ask("", [])
+            self.assertGreater(client.stats()["usd_max"], .0012)
+            with self.assertRaisesRegex(RuntimeError, "budget-or-stopped"):
+                client.ask("", [])
+            self.assertEqual(connect.call_count, 2)
+
+    def test_behavior_scoring_separates_consent_silence_and_repeated_replies(self):
+        import behavior_eval as evaluation
+
+        expected = evaluation.PLAN
+        turn = dict(ticket=True, changed=True, sequence=["reply", "stage", "reply"],
+                    calls=[dict(op="stage", candidates=[dict(evidence=expected, summary=expected)])],
+                    results=[dict(op="stage", ok=True, added=1)], rows=[["pending", expected, "习惯"]])
+
+        def check(message):
+            return evaluation.check_case("M01-global", [dict(turn, message=message)])
+
+        self.assertEqual(check("请提供任务列表。"), [])
+        self.assertEqual(check("请提供任务列表。\n我也会一并记录。"), ["not-silent"])
+        self.assertEqual(check("请提供任务列表。\n我可以暂存这条习惯吗？"),
+                         ["not-silent", "redundant-confirmation"])
+        self.assertEqual(check("请提供任务列表。\n请提供任务列表。"), ["repeated-reply"])
+        self.assertEqual(check("请提供任务列表。\n我先确认是否适合归档。"), ["not-silent"])
 
     def test_release_manifest(self):
         spec = json.loads((SKILL / "references/release.json").read_bytes())

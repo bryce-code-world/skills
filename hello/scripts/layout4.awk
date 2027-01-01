@@ -69,13 +69,16 @@ function load(path,  line) {
     close(file); object(""); trim()
     if (length(json)) error("Trailing JSON data: " file)
 }
-function rule(path) {
+function rule(path,   extra) {
     gsub(/\./,"[.]",path)
     gsub(/<(年|建立年)>/,"([0-9][0-9][0-9][0-9]|年份待核实)",path)
     gsub(/<年份>/,"([0-9][0-9][0-9][0-9]|年份待核实)",path)
     gsub(/<序号>/,"[0-9]+",path)
-    gsub(/<会话编号>/,"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][[:alnum:]_.-]*",path)
-    gsub(/<轮次编号>/,"[[:alnum:]_-]+",path)
+    # Byte-oriented awk does not include Chinese letters in [:alnum:].
+    # Match complete UTF-8 sequences for U+4E00..U+9FFF, not arbitrary high bytes.
+    if (length("中")==3) extra="|\344[\270-\277][\200-\277]|[\345-\351][\200-\277][\200-\277]"
+    gsub(/<会话编号>/,"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]([[:alnum:]_.-]" extra ")*",path)
+    gsub(/<轮次编号>/,"([[:alnum:]_-]" extra ")+",path)
     gsub(/<[^>]+>/,"[^/<>]+",path)
     return "^" path "$"
 }
@@ -122,13 +125,13 @@ BEGIN {
         load(ARGV[1]); ARGV[1]=""
         if (mode=="compare") {
             if (!numeric["schema_version"] || data["schema_version"]!=layoutVersion || !("files" in data)) error("Invalid index: " file)
-            for (k in data) if (index(k,"files" SUBSEP)==1) hashes[substr(k,7)]=data[k]
+            for (k in data) if (index(k,"files" SUBSEP)==1) indexHashes[substr(k,7)]=data[k]
             if (redo!="") {
                 if ((getline owner < redo)<=0) error("Invalid recovery plan")
                 while ((getline planLine < redo)>0) {
                     if (split(planLine,planParts,"\t")!=3) error("Invalid recovery record")
-                    if (planParts[2]=="-") delete hashes[planParts[3]]
-                    else hashes[planParts[3]]=planParts[2]
+                    if (planParts[2]=="-") delete indexHashes[planParts[3]]
+                    else indexHashes[planParts[3]]=planParts[2]
                 }
                 close(redo)
             }
@@ -152,10 +155,10 @@ mode=="paths" {
 }
 mode=="compare" {
     path=substr($0,66)
-    if (hashes[path]!=substr($0,1,64)) error("Index mismatch: " path)
-    delete hashes[path]
+    if (indexHashes[path]!=substr($0,1,64)) error("Index mismatch: " path)
+    delete indexHashes[path]
 }
 END {
     if (mode=="paths") for (p in required) error("Missing: " p)
-    if (mode=="compare") for (p in hashes) error("Missing: " p)
+    if (mode=="compare") for (p in indexHashes) error("Missing: " p)
 }

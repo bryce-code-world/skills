@@ -201,7 +201,19 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
     $root=(Resolve-ProfileRoot $Values.root $true).TrimEnd('\','/')
     Assert-ProfileAncestors $root
     if ($cfg.config_version -ne 1 -or $root -ne $cfg.profile_root.Replace('/','\')) { Fail 'Binding mismatch.' }
-    $q=Read-LayoutJson ([IO.Path]::GetFullPath($Values.input))
+    $fromSession = $Values.input -ceq ':session-stdin:'
+    if ($fromSession) {
+        . (Join-Path $PSScriptRoot 'session.ps1')
+        [Console]::InputEncoding = $script:SessionEncoding
+        $q = [Console]::In.ReadToEnd() | ConvertFrom-Json
+        $req = $q.session_request
+        if ($q.op -cne 'extract' -or !$q.session_package -or !$req -or $q.medium -cne 'chat' -or
+            $q.quality -cne 'personal' -or $q.locator -cne "codex/$($req.sid)/$($req.turn)" -or
+            $q.PSObject.Properties['equivalent'] -or $q.excerpt -cne ($q.candidates.evidence -join ' ')) { Fail 'Invalid session envelope.' }
+    } else {
+        $q=Read-LayoutJson ([IO.Path]::GetFullPath($Values.input))
+        if ($q.PSObject.Properties['session_package'] -or $q.PSObject.Properties['session_request']) { Fail 'Use session stage.' }
+    }
     Need-Fields $q 'op'
     $op=$q.op
     $read=$op -cin 'resume','preview','context','plan','coverage','asof'
@@ -350,7 +362,10 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                 if ($q.session_package -and ($state.package_id -cne $q.session_package -or
                     $state.capture_mode -cnotin 'prompt','auto-stage')) { Fail 'Session permission changed.' }
                 Write-Extraction
-                if (!$reply.added) { return $reply }
+                if (!$reply.added) {
+                    if ($fromSession) { Complete-SessionRequest $q $root 0 }
+                    return $reply
+                }
             }
             'propose' {
                 Need-Fields $q 'id entity topic source title previous occurred'
@@ -483,7 +498,8 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         [void](Add-Change $StateFile4 ((Convert-JournalJson $state)+"`n"))
         [IO.File]::WriteAllText((Join-Path $stage 'plan'),"$($cfg.package_id) $($cfg.subject_id)`n"+($changes -join "`n")+"`n",$script:Utf8)
         [void][IO.Directory]::CreateDirectory((Split-Path $pending -Parent))
-        [IO.Directory]::Move($stage,$pending)
+        if ($fromSession) { Complete-SessionRequest $q $root $reply.added $stage $pending }
+        else { [IO.Directory]::Move($stage,$pending) }
         Complete-Journal $Interrupt
         return $reply
     } finally {

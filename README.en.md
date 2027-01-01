@@ -75,7 +75,11 @@ Every skill release must also bump the semantic version in its `references/relea
 
 ## Hello
 
-Hello 2.0.0 creates a [readable personal profile](hello/references/reader.md) by default. Start at `首页.md` to browse by topic, time or source. Keep private notes in `随手记.md` until you choose to review them.
+Hello 2.0.1 creates a [readable personal profile](hello/references/reader.md) by default.
+
+Start at `首页.md` to browse by topic, time or source.
+
+Keep private notes in `随手记.md` until you choose to review them.
 
 - Follow an [interview](hello/references/interview-method.md) at your own pace or [extract candidates](hello/references/extraction.md) from approved material. Review each item before acceptance.
 - Track [coverage](hello/references/coverage.md) separately for 17 interview topics, 31 domains and 184 observations. Keep unanswered questions, declined topics and conflicting evidence distinct.
@@ -84,7 +88,11 @@ Hello 2.0.0 creates a [readable personal profile](hello/references/reader.md) by
 
 Every [write operation](hello/references/profile-store-contract.md) requires an explicitly authorized `--root`. Preserve the installation’s `.hello/` folder during [upgrades and handoff](hello/references/dependencies.md). Existing schema 4 profiles remain usable. Migration requires confirmation and produces a new copy.
 
-The [Windows Codex session hook](hello/references/hooks.md) requires separate authorization. Installation does not enable background capture or access to other conversations. The background queue is for isolated tests only.
+The [Windows Codex session hook](hello/references/hooks.md) requires separate authorization to silently stage eligible statements for review.
+
+Use `$hello off` to pause this conversation or `$hello revoke` to revoke automatic staging for all local sessions.
+
+Installation does not enable capture. The background queue is for isolated tests only.
 
 ```text
 Use $hello to discuss one experience at a time. Ask before saving anything.

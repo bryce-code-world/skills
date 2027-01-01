@@ -1375,8 +1375,9 @@ target_status_space() {
       }
       END{print b "]\t" l "]\t" (found ? "false" : "true")}
     ')
-    baseline_json=${matrix_result%%$'\t'*}; matrix_rest=${matrix_result#*$'\t'}
-    long_json=${matrix_rest%%$'\t'*}; baseline_split_unknown=${matrix_rest#*$'\t'}
+    matrix_tab=$(printf '\t')
+    baseline_json=${matrix_result%%"$matrix_tab"*}; matrix_rest=${matrix_result#*"$matrix_tab"}
+    long_json=${matrix_rest%%"$matrix_tab"*}; baseline_split_unknown=${matrix_rest#*"$matrix_tab"}
   fi
   if [ "$baseline_split_unknown" = true ]; then
     baseline_json='["legacy-unclassified（需先完成基线/长期分组）"]'

@@ -85,7 +85,11 @@ https://github.com/bryce-code-world/skills/tree/main/ai-multi-media-kit
 
 ## 你好
 
-Hello 2.0.0 默认建立[本人可读的个人档案](hello/references/reader.md)。从 `首页.md` 按生活主题、时间或来源查找。在 `随手记.md` 自己记事，授权整理后才进入审核。
+Hello 2.0.1 默认建立[本人可读的个人档案](hello/references/reader.md)。
+
+从 `首页.md` 按生活主题、时间或来源查找。
+
+在 `随手记.md` 自己记事，授权整理后才进入审核。
 
 - [访谈](hello/references/interview-method.md)按本人节奏进行，支持[从多种材料提取候选](hello/references/extraction.md)。逐条核实后才能入档。
 - [信息版图](hello/references/coverage.md)按 17 个访谈主题、31 个领域和 184 个观察项分别核对。拒答、未知和冲突分开记录。
@@ -94,7 +98,11 @@ Hello 2.0.0 默认建立[本人可读的个人档案](hello/references/reader.md
 
 [存储命令](hello/references/profile-store-contract.md)写入时必须显式传入已授权的 `--root`。按[交接与回退说明](hello/references/dependencies.md)保留本机 `.hello/`。已有第 4 版包继续可用，迁移另行确认并写入新副本。
 
-[Windows Codex 会话 Hook](hello/references/hooks.md)需另行授权。安装本身不会开启后台采集或读取其他会话。后台队列仅限隔离验证。
+[Windows Codex 会话 Hook](hello/references/hooks.md)需另行授权，合格短句可静默暂存到待审区。
+
+用 `$hello off` 停止当前会话，用 `$hello revoke` 撤销本机所有会话的自动暂存。
+
+安装不会自动采集，后台队列仅限隔离验证。
 
 ```text
 使用 $hello 从一件我想谈的事开始，每次只问一个问题，记录前先征求我的同意。

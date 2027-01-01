@@ -74,6 +74,72 @@ def make_target(root: Path) -> None:
 
 
 class CandidateResolutionTests(unittest.TestCase):
+    def _assert_legacy_disclosure(self, command):
+        for schema in (2, 3):
+            with self.subTest(schema=schema), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / "legacy"
+                make_target(root)
+                state = root / ".hello-state"
+                lines = state.read_text(encoding="utf-8").splitlines()
+                if schema == 2:
+                    (root / "manifest.json").unlink()
+                    for name in (SKILL / "assets/profile-templates").glob("*.md"):
+                        shutil.copyfile(name, root / name.name)
+                    lines = ["schema_version=2"] + lines[lines.index("profile_version=1"):]
+                state.write_bytes(("\n".join(lines) + "\n").replace("capture_mode=explicit", "capture_mode=prompt").encode())
+                if sys.platform != "win32":
+                    root.chmod(0o700)
+                    for path in root.rglob("*"):
+                        path.chmod(0o700 if path.is_dir() else 0o600)
+                note = Path(temp) / "input.txt"
+                note.write_bytes("合成候选原句".encode())
+                pending = root / "待确认信息.md"
+                original = pending.read_bytes()
+                profile = root / "个人全景档案.md"
+                official = profile.read_bytes()
+
+                def invoke(op, *args, denied=False):
+                    flags = [] if op == "status" else ["--confirmed"]
+                    result = subprocess.run(command + [op, "--root", root.name, *args, *flags],
+                                            cwd=temp, capture_output=True, timeout=30)
+                    output = (result.stdout + result.stderr).decode("utf-8")
+                    self.assertNotIn(note.read_text("utf-8"), output)
+                    if denied:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("disclos", output.lower())
+                        self.assertEqual(pending.read_bytes(), original)
+                        return
+                    self.assertEqual(result.returncode, 0, output)
+                    body = json.loads(result.stdout)
+                    self.assertTrue(body["ok"])
+                    return body
+
+                self.assertEqual(invoke("status")["capture_mode"], "prompt")
+                invoke("stage", "--input", note.name, denied=True)
+                receipt = invoke("record-disclosure", "--capture-mode", "prompt")
+                self.assertTrue(receipt["last_capture_disclosed_at"])
+                self.assertEqual(receipt["last_capture_disclosed_mode"], "prompt")
+                invoke("configure", "--capture-mode", "auto-stage")
+                invoke("stage", "--input", note.name, denied=True)
+                receipt = invoke("record-disclosure", "--capture-mode", "auto-stage")
+                self.assertEqual(receipt["last_capture_disclosed_mode"], "auto-stage")
+                result = invoke("stage", "--input", note.name)
+                self.assertIn(result["candidate_id"].encode(), pending.read_bytes())
+                self.assertEqual(pending.read_bytes().count(note.read_bytes()), 1)
+                self.assertEqual(profile.read_bytes(), official)
+
+    def test_python_legacy_disclosure(self):
+        self._assert_legacy_disclosure([sys.executable, str(SKILL / "scripts/profile_store.py")])
+
+    @unittest.skipUnless(shutil.which("powershell.exe"), "Windows PowerShell required")
+    def test_powershell_legacy_disclosure(self):
+        self._assert_legacy_disclosure(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                        "-File", str(SKILL / "scripts/profile_store.ps1")])
+
+    @unittest.skipUnless(shutil.which("sh"), "POSIX shell required")
+    def test_shell_legacy_disclosure(self):
+        self._assert_legacy_disclosure([shutil.which("sh"), (SKILL / "scripts/profile_store.sh").as_posix()])
+
     def _assert_resolution(self, command):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "target"

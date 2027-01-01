@@ -132,13 +132,14 @@ BEGIN {
         print dispatch=="manual"?"manual":"async"
         print limit; exit
     }
+    # Read the pipe as awk's main input. Closing /dev/stdin can crash mawk.
+    while ((getline line)>0) input=input line "\n"
     if (mode=="status") {
-        parse(readfile("/dev/stdin"))
+        parse(input)
         require(raw[SUBSEP "ok"]=="true" && field("package_id")==pkg && field("subject_id")==subject &&
             field("root")==root && field("capture_mode")~/^(prompt|auto-stage)$/)
         print raw[SUBSEP "profile_version"],raw[SUBSEP "progress_version"]; exit
     }
-    input=readfile("/dev/stdin")
     if (mode=="event") parse(input)
     f=dir "/approved.txt"
     require((getline line < f)==1 && line~/[^[:space:]]/ && line!~/[[:cntrl:]]/ && (getline more < f)==0)

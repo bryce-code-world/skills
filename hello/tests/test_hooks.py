@@ -1,6 +1,7 @@
 """Offline contract tests. All bindings, providers and input are disposable."""
 import json
 import os
+import re
 import time
 from pathlib import Path
 import shutil
@@ -180,17 +181,24 @@ cat "$d/result"
         permission = dict(mode="auto-stage", sessions=str(markers), **{
             k: self.policy[k] for k in ("root", "package_id", "subject_id")})
 
+        tickets = {}
+
         def submit(prompt, turn, sid="a", **extra):
             event = dict(hook_event_name="UserPromptSubmit", session_id=sid, turn_id=turn, prompt=prompt, **extra)
             data = subprocess.check_output(cmd + ["session"], input=json.dumps(event).encode())
-            return json.loads(data or b"{}").get("hookSpecificOutput", {}).get("additionalContext", "")
+            ctx = json.loads(data or b"{}").get("hookSpecificOutput", {}).get("additionalContext", "")
+            match = re.search(r" stage [\w-]+ [\w-]+ ([0-9a-f]{32})", ctx)
+            if match:
+                tickets[turn] = match[1]
+            return ctx
 
-        def stage(turn, ok=False, item=ITEM, sid="a"):
-            result = subprocess.run(cmd + ["stage", sid, turn], capture_output=True,
+        def stage(turn, ok=False, item=dict(ITEM, summary=TEXT), sid="a"):
+            result = subprocess.run(cmd + ["stage", sid, turn, tickets.get(turn, "0"*32)], capture_output=True,
                                     env=dict(os.environ, CODEX_THREAD_ID=sid),
-                                    input=json.dumps(dict(candidates=[item])).encode())
+                                    input=json.dumps(dict(candidates=[item])).encode(), timeout=50)
             self.assertNotIn(TEXT.encode(), result.stdout + result.stderr)
             self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)["ok"], ok)
 
         dump(grant, permission)
         self.assertFalse(submit(TEXT, "t0"))
@@ -211,7 +219,7 @@ cat "$d/result"
         self.assertFalse(submit("$hello off", "stop", "b"))
         stage("normal", sid="b")
         self.assertFalse(submit(TEXT, "later", "b"))
-        self.assertIn("stage", submit("$hello on", "resume", "b"))
+        self.assertNotIn("stage", submit("$hello on", "resume", "b"))
         self.assertIn("stage", submit(TEXT, "later2", "b"))
         dump(grant, permission)
         context = submit("$hello " + TEXT + "。", "t1")
@@ -220,7 +228,7 @@ cat "$d/result"
         self.assertNotIn(TEXT.encode(), (markers / "active-a").read_bytes())
         stage("t1", sid="b")
         stage("t1", item=dict(ITEM, evidence="其他内容"))
-        stage("t1", item=dict(ITEM, op="accept"))
+        stage("t1", item=dict(ITEM, summary=TEXT, op="accept"))
         self.assertEqual(len(json.loads(index.read_bytes())), 2)
         stage("t1", True)
         self.assertIn(ITEM["summary"], inbox.read_text(encoding="utf8"))
@@ -386,7 +394,34 @@ cat "$d/result"
         self.assertIn("喜欢晨跑", str(self.rows()))
         self.assertNotIn(TEXT.encode(), b"".join(p.read_bytes() for p in (self.app / ".hello").rglob("*") if p.is_file()))
 
+    @unittest.skipIf(WIN, "POSIX hook parser")
+    def test_native_event_and_status(self):
+        def parse(mode, payload, expected):
+            run = subprocess.run(["awk", "-v", "host=codex", "-v", "app="+str(self.app),
+                                  "-v", "dir="+str(self.run_dir), "-v", "mode="+mode,
+                                  "-f", self.app/"scripts/hook.awk"],
+                                 input=json.dumps(payload, ensure_ascii=False).encode(), capture_output=True)
+            if expected is None:
+                self.assertEqual((run.returncode, run.stdout), (1, b""), run)
+            else:
+                self.assertEqual((run.returncode, run.stdout.strip()), (0, expected), run)
+        status = {k: self.policy[k] for k in ("root", "package_id", "subject_id")}
+        status.update(ok=True, profile_version=1, progress_version=1, capture_mode="prompt")
+        parse("status", status, b"1 1")
+        parse("status", dict(status, capture_mode="explicit"), None)
+        event = dict(hook_event_name="UserPromptSubmit", session_id="a", turn_id="x",
+                     cwd=str(self.base), prompt=TEXT)
+        parse("event", event, b"UserPromptSubmit a x")
+        parse("event", dict(event, role="assistant"), None)
+        parse("event", dict(event, prompt="跳过"), b"cancel a")
+        parse("request", dict(candidates=[]), b"")
+
     def test_hook_gates(self):
+        # A silent exit is also what a broken runner looks like. Prove the route works first.
+        self.event(turn=50)
+        self.assertTrue((self.run_dir / "codex-a.active").is_file())
+        self.event("Stop", turn=50)
+        self.assertIn("codex/a/50", str(self.rows()))
         original = self.policy.copy()
         before = self.rows()
         for changes in [dict(state="paused"), dict(state="off"), dict(state=""), dict(excluded="yes"),
@@ -412,8 +447,18 @@ cat "$d/result"
         (self.app / ".hello/config.json").unlink()
         self.event()
         self.event("Stop")
-        self.assertFalse((self.run_dir / "calls").exists())
+        self.assertEqual(len((self.run_dir / "calls").read_bytes().splitlines()), 1)
         self.assertEqual(before, self.rows())
+
+    @unittest.skipUnless(WIN, "Windows queue and schema 5")
+    def test_pending_queue_reader(self):
+        pending = self.root / "_档案管理/系统/版本与恢复/事务/pending"
+        pending.mkdir(parents=True)
+        self.event()
+        self.assertFalse((self.run_dir / "codex-a.active").exists())
+        pending.rmdir()
+        self.event(turn=2)
+        self.assertTrue((self.run_dir / "codex-a.active").is_file())
 
     def test_hook_revocation_and_replay(self):
         before = self.rows()

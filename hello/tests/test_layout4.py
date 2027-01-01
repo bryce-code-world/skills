@@ -110,6 +110,16 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(self.config.read_bytes(), config)
             file.write_bytes(old)
 
+    def test_chinese_interview_path(self):
+        self.cli("init", self.root)
+        record = self.root / "06-访谈记录/2031/2031-04-01-复盘/对谈-一.md"
+        record.parent.mkdir(parents=True)
+        record.write_bytes("# 虚构\n".encode())
+        self.cli("rebuild-index", self.root)
+        self.cli("validate")
+        record.rename(record.with_name("对谈.一.md"))
+        self.cli("rebuild-index", self.root, ok=False)
+
     def test_status_validation_and_index(self):
         self.cli("init", self.root)
         doc = self.root / "个人全景档案.md"

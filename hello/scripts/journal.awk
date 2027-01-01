@@ -20,7 +20,7 @@ function record(id,  j,key,out,sep) {
     if(id=="") return "null"
     out="{"
     for(j=1;j<=nf;j++) {
-        key=fields[j]
+        key=recordFields[j]
         if((id,key) in row && row[id,key]!="") {
             out=out sep quote(key) ":" quote(row[id,key])
             sep=","
@@ -214,7 +214,7 @@ BEGIN {
     op=q["op"]; id=q["id"]
     load(root "/" state); question=data["question"]; focus=data["focus"]; streak=data["streak"]+0
     load(root "/" review)
-    nf=split("id path at status sensitivity scope entity source topic title text previous occurred medium gap domain type evidence locator parent related kind origin cause until confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity session turn subject prompt speaker phase due occurrence recorded outcome",fields," ")
+    nf=split("id path at status sensitivity scope entity source topic title text previous occurred medium gap domain type evidence locator parent related kind origin cause until confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity session turn subject prompt speaker phase due occurrence recorded outcome",recordFields," ")
     for(i=1;i<=nkeys;i++) {
         k=keys[i]
         if(split(k,part,SUBSEP)==1) remember(k)
@@ -227,8 +227,8 @@ BEGIN {
         if(row[x,"status"]=="withdrawn") retired[e]=1
         if(row[x,"status"]=="pending"){ pendingList=pendingList comma quote(x); comma="," }
     }
-    while((getline l < hashes)>0) files[substr(l,66)]=substr(l,1,64)
-    close(hashes)
+    while((getline l < hashPath)>0) files[substr(l,66)]=substr(l,1,64)
+    close(hashPath)
     if(reader) for(i=1;i<=count;i++){
         x=ids[i]
         if(row[x,"status"]~/^(accepted|historical)$/ || (row[x,"session"]!="" && row[x,"status"]=="active")) hydrate(x)

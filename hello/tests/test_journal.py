@@ -190,6 +190,29 @@ class Journal(unittest.TestCase):
         self.assertFalse(list((self.root / "05-原始资料").rglob("*.csv")))
         self.cli("validate")
 
+    def test_extract_d12_disposition(self):
+        first = self.extract([self.metric])
+        candidate, = self.call("resume")["pending"]
+        frozen = snapshot(self.root)
+        self.call("skip", id=candidate)
+        self.assertEqual(snapshot(self.root), frozen)
+        self.assertEqual(self.call("resume")["pending"], [candidate])
+        self.call("reject", id=candidate, reason="表述不准确")
+        changed = dict(self.metric, summary="重68 kg")
+        self.assertEqual(self.extract([changed])["added"], 0)
+        self.assertEqual(self.call("resume")["pending"], [])
+        other = self.extract([changed], locator="mock/2")
+        self.assertNotEqual(first["source"], other["source"])
+        later, = self.call("resume")["pending"]
+        self.assertNotEqual(later, candidate)
+        self.extract([changed], locator="mock/3")
+        self.assertEqual(len(self.call("preview", id=later)["support"]), 1)
+        self.assertFalse(any(row["status"] == "accepted" for row in self.rows().values()))
+        self.call("withdraw", id=other["source"], reason="撤回该来源")
+        frozen = snapshot(self.root)
+        self.extract([changed], locator="mock/2", ok=False)
+        self.assertEqual(frozen, snapshot(self.root))
+
     def test_extract_merge(self):
         files = ["个人全景档案.md","04-人生经历/个人变化日志.md","09-档案管理/01-访谈与回访/主题覆盖矩阵.md"]
         self.call("turn", **dict(TURN, text="我的测量值为68 kg"))

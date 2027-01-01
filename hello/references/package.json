@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "files": [
     "agents/openai.yaml",
     "assets/directory-schema.json",
@@ -65,7 +65,10 @@
     "scripts/review_edit.py",
     "scripts/runtime.ps1",
     "scripts/runtime.sh",
+    "scripts/session.ps1",
     "SKILL.md",
+    "tests/behavior_eval.py",
+    "tests/behavior_functions.py",
     "tests/test_candidate_resolution.py",
     "tests/test_directory_schema.py",
     "tests/test_hooks.py",
@@ -73,6 +76,7 @@
     "tests/test_layout4.py",
     "tests/test_layout5.py",
     "tests/test_migration.py",
-    "tests/test_release.py"
+    "tests/test_release.py",
+    "tests/test_session.py"
   ]
 }
