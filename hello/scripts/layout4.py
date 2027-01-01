@@ -165,7 +165,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def inventory(root, spec):
+def inventory(root, spec, *, migration=False):
     directories, documents = path_rules(spec)
     required = {x for x in spec["paths"] if x != spec["change_log"] and "<" not in x and
                 (not x.endswith("/") or x.count("/") == 1)}
@@ -179,6 +179,15 @@ def inventory(root, spec):
             if path == ".hello-lock":
                 continue
             if item.is_dir():
+                if migration and path in (".backups", "历史版本"):
+                    # Old directory skeletons have no content. Never ignore a file or link.
+                    def empty(folder):
+                        for child in folder.iterdir():
+                            safe(child)
+                            check(child.is_dir(), "Nonempty historical folder")
+                            empty(child)
+                    empty(item)
+                    continue
                 required.discard(path + "/")
                 if directories.fullmatch(path):
                     scan(item)

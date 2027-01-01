@@ -37,6 +37,10 @@ function pathOK(rel) {
 }
 function change(rel,text,  dest) {
     if(!pathOK(rel)) error("Unsafe path")
+    if(reader) {
+        if(rel in staged) error("Duplicate page in transaction")
+        staged[rel]=1
+    }
     dest=stage "/" ++seq
     print text > dest; close(dest)
     print rel >> changes; close(changes)
@@ -46,6 +50,8 @@ function view(rel,body,  p,line,head) {
     while((getline line < p)>0 && line!="<!-- hello:journal -->") head=head line "\n"
     close(p)
     sub(/\n+$/,"",head)
+    if(reader && !length(head)) head="# " pageName(rel) "\n\n" linkTo(rel,"首页.md","返回首页")
+    if(reader) sub(/\n+$/,"",body)
     change(rel,head "\n\n<!-- hello:journal -->\n" body)
 }
 function legacy(id,p,  line,key,v) {
@@ -125,11 +131,11 @@ function propose(  id,s,t,e,p,prev,i,n,keys) {
        level[row[s,"sensitivity"]]>level[q["sensitivity"]]) error("Invalid source or permission")
     if(id !~ /^C-/ || e !~ /^(CL|D|E)-[a-zA-Z0-9_-]+$/ ||
        q["title"] ~ /[\/\\:*?"<>|]/ || charCount(q["title"])>60) error("Invalid ID or title")
-    p=entityPath(e,t,q["title"]); prev=active[e]
+    p=(reader?readerPath(e,t,q["title"],q["occurred"],q["previous"]):entityPath(e,t,q["title"])); prev=active[e]
     if(prev!="") {
         if(q["previous"]!=prev) error("Stale correction")
         if(p!=row[prev,"path"]) checkYearCorrection(q["kind"],e,q["title"],q["occurred"],t,prev,p)
-    } else if(q["previous"]!="new" || (p in files) || retired[e]) error("Identifier in use")
+    } else if(q["previous"]!="new" || (!reader && (p in files)) || retired[e]) error("Identifier in use")
     if(row[id,"domain"]!="") routeCandidate(id,e,s,t)
     else {
         if(row[s,"medium"]!="") error("Use the extracted candidate ID")
@@ -138,14 +144,23 @@ function propose(  id,s,t,e,p,prev,i,n,keys) {
     row[id,"path"]=p; row[id,"status"]="pending"; row[id,"at"]=now
     n=split("id entity topic source title previous occurred scope sensitivity text",keys," ")
     for(i=1;i<=n;i++) row[id,keys[i]]=q[keys[i]]
+    if(reader) readerFields(id,t)
     historyProposal(id,prev)
 }
 function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,dirty,info) {
     if(op~/^(accept|withdraw|propose|extract|reject|defer)$/) matrix()
+    if(reader && ns && (studyAction || op~/^(accept|withdraw|refresh)$/)) studySave()
+    if(reader) readerViews()
     all="{"
     for(i=1;i<=count;i++) {
         x=ids[i]
+        if(reader && (hydrated[x] || row[x,"status"]~/^(accepted|historical)$/ || (row[x,"session"]!="" && row[x,"status"]=="active"))) delete row[x,"text"]
+        if(reader && op=="withdraw" && (row[x,"source"]==id || x==id || row[x,"entity"]==id) && row[x,"status"]=="withdrawn") {
+            delete row[x,"text"]; delete row[x,"prompt"]; delete row[x,"question"]
+            delete row[x,"outcome"]; delete row[x,"evidence"]; delete row[x,"cause"]
+        }
         all=all sep quote(x) ":" record(x); sep=","
+        if(reader) continue
         line="- " x " · " row[x,"path"] "\n"
         if(row[x,"status"]=="pending") inbox=inbox substr(line,1,length(line)-1) (row[x,"domain"]!="" && row[x,"text"]!="" ? " · " row[x,"text"] : "") "\n"
         if(x~/^S-/) sources=sources "- " x " · " row[x,"path"] " · " row[x,"status"] " · " row[x,"scope"] "\n"
@@ -155,7 +170,7 @@ function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,d
             else addEvent(x,line)
         }
     }
-    if(invalidCount) for(path in files) if(path~/^08-应用成果\/.+\/说明\.md$/) {
+    if(invalidCount) for(path in files) if((!reader && path~/^08-应用成果\/.+\/说明\.md$/) || (reader && path~/^11-应用成果\/.+\/说明\.md$/)) {
         body=""; dirty=0; l=root "/" path
         while((getline line < l)>0) {
             for(k in invalid) if(line ~ ("(^|[^a-zA-Z0-9_-])" k "([^a-zA-Z0-9_-]|$)")) dirty=1
@@ -164,18 +179,20 @@ function save(  i,x,sep,all,line,inbox,sources,overview,timeline,l,body,path,k,d
         close(l)
         if(dirty) change(path,"# 已失效 · " now "\n" body)
     }
+    if(!reader) {
     for(i=1;i<=eventCount;i++) timeline=timeline "- " events[i]
     if(op=="accept" || op=="withdraw") personalChanges()
     if(op~/^(extract|withdraw|reject|accept)$/) writeChecks()
     view(inboxFile,inbox); view(sourceFile,sources)
     if(op=="accept" || op=="withdraw") { view("个人全景档案.md",overview); view("人生时间线.md",timeline) }
+    }
     change(review,all "}")
     l=root "/" logFile; body=""
     while((getline line < l)>0) body=body line "\n"
     close(l)
     pv++
-    change(logFile,body "\n- " now " · v" pv " · " op " " id " " reason)
-    info="{\"schema_version\":4,\"package_id\":" quote(pkg) ",\"subject_id\":" quote(subid) ",\"capture_mode\":" quote(capture)
+    change(logFile,body "\n- " now " · v" pv " · " op (id!=""?" " id:"") (reason!=""?" " reason:""))
+    info="{\"schema_version\":" layoutVersion ",\"package_id\":" quote(pkg) ",\"subject_id\":" quote(subid) ",\"capture_mode\":" quote(capture)
     change(state,info ",\"profile_version\":" pv ",\"progress_version\":" cv ",\"question\":" quote(question) ",\"focus\":" quote(focus) ",\"streak\":" (streak+0) "}")
     result(extra)
 }
@@ -187,6 +204,8 @@ BEGIN {
     sourceFile="09-档案管理/03-来源与权限/资料索引.md"
     logFile="09-档案管理/03-来源与权限/档案更新日志.md"
     state="09-档案管理/04-资料包管理/state.json"
+    reader=(layoutVersion==5)
+    if(reader) readerSetup()
     changes=work "/changes"; inventory=work "/inventory"
     copies=work "/copies"; deletes=work "/deletes"
     load(request); batchSize=arraySize
@@ -195,7 +214,7 @@ BEGIN {
     op=q["op"]; id=q["id"]
     load(root "/" state); question=data["question"]; focus=data["focus"]; streak=data["streak"]+0
     load(root "/" review)
-    nf=split("id path at status sensitivity scope entity source topic title text previous occurred medium gap domain type evidence locator parent related kind origin cause until confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity",fields," ")
+    nf=split("id path at status sensitivity scope entity source topic title text previous occurred medium gap domain type evidence locator parent related kind origin cause until confirmed reason question focus original hash legacy_id legacy_status legacy_scope legacy_source legacy_sensitivity session turn subject prompt speaker phase due occurrence recorded outcome",fields," ")
     for(i=1;i<=nkeys;i++) {
         k=keys[i]
         if(split(k,part,SUBSEP)==1) remember(k)
@@ -210,6 +229,10 @@ BEGIN {
     }
     while((getline l < hashes)>0) files[substr(l,66)]=substr(l,1,64)
     close(hashes)
+    if(reader) for(i=1;i<=count;i++){
+        x=ids[i]
+        if(row[x,"status"]~/^(accepted|historical)$/ || (row[x,"session"]!="" && row[x,"status"]=="active")) hydrate(x)
+    }
     if(op=="asof") stateOnDay()
     if(op=="coverage") matrix()
     if(op=="resume") result(pace() ",\"pending\":[" pendingList "],\"question\":" quote(question))
@@ -222,7 +245,7 @@ BEGIN {
         if(x=="" || row[x,"scope"]!="context" || row[s,"status"]!="active") error("Not authorized")
         result(",\"text\":" quote(row[x,"text"]) ",\"source\":" quote(s))
     }
-    load(schema); historyPath=data["change_log"]
+    load(schema); if(!reader) historyPath=data["change_log"]
     level["low"]=1; level["medium"]=2; level["high"]=3
     if(op=="turn" || op=="propose") {
         need("text scope sensitivity")
@@ -235,7 +258,9 @@ BEGIN {
         id="S-" q["session"] "-" q["turn"]
         extra=",\"source\":" quote(id)
         split("text scope sensitivity question focus",props," ")
+        if(reader && q["prompt"]!="") need("prompt")
         if(tolower(id) in used) {
+            if(reader && (row[id,"status"]!="active" || (q["subject"]!="" && q["subject"]!=row[id,"subject"]) || q["prompt"]!=row[id,"prompt"])) error("Turn conflict")
             for(i in props) if(("x" row[id,props[i]])!=("x" q[props[i]])) error("Turn conflict")
             result(extra)
         }
@@ -243,17 +268,26 @@ BEGIN {
     if(op!="plan" && (q["version"]!=pv || q["progress"]!=cv)) error("Version conflict")
     if(op=="revisit") matrix()
     if(op=="brief" || op=="reflection") brief()
-    if(op=="turn") {
+    studyAction=(reader && op~/^(explore|reflect|rule|revise|predict|reveal|assess)$/)
+    if(studyAction || (reader && op~/^(accept|withdraw|refresh)$/)) studyLoad()
+    if(studyAction) studyEdit()
+    else if(reader && (op=="original" || op=="output")) readerAttachment()
+    else if(op=="turn") {
         p="06-访谈记录/" substr(q["session"],1,4) "/" q["session"] "/" q["turn"] ".md"
-        if(p in files) error("Turn exists")
+        if(reader) p=turnPath()
+        else if(p in files) error("Turn exists")
         remember(id)
         for(i in props) row[id,props[i]]=q[props[i]]
         row[id,"at"]=now; row[id,"status"]="active"; row[id,"path"]=p
-        change(p,"# " id "\n\n" q["text"])
+        if(reader) {
+            row[id,"session"]=q["session"]; row[id,"turn"]=q["turn"]; row[id,"recorded"]=pv+1
+            row[id,"subject"]=(q["subject"]!=""?q["subject"]:"访谈"); row[id,"prompt"]=q["prompt"]
+            dirtyPage[p]=1
+        } else change(p,"# " id "\n\n" q["text"])
         cursor(q["focus"],q["question"])
     } else if(op=="extract") extractBatch()
     else if(op=="propose") propose()
-    else if(op=="mark") matrix()
+    else if(op=="mark" || (reader && op=="refresh")) matrix()
     else if(op=="pause") cursor("","")
     else if(op=="explore" || op=="reflect") explore()
     else if(op~/^(plan|import|rollback)$/) migrate()
@@ -266,21 +300,24 @@ BEGIN {
         e=row[id,"entity"]; prior=active[e]; s=row[id,"source"]; p=row[id,"path"]
         if(e=="" || row[id,"status"]!="pending" || row[id,"previous"]!=q["previous"] || row[s,"status"]!~/^(pending|active)$/) error("Review required")
         if(row[id,"domain"]!="" && dispute(id)) error("Resolve conflict first")
-        if(p!=entityPath(e,row[id,"topic"],row[id,"title"])) error("Topic changed. Review a new proposal.")
+        if(p!=(reader?readerPath(e,row[id,"topic"],row[id,"title"],row[id,"occurred"],row[id,"previous"]):entityPath(e,row[id,"topic"],row[id,"title"]))) error("Topic changed. Review a new proposal.")
         if(prior!=""){
             if(prior!=q["previous"]) error("Stale correction")
             if(p!=row[prior,"path"]) {
                 checkYearCorrection(row[id,"kind"],e,row[id,"title"],row[id,"occurred"],row[id,"topic"],prior,p)
-                change(row[prior,"path"],"# " e " 年份已更正 · " now)
+                if(reader) dirtyPage[row[prior,"path"]]=1
+                else change(row[prior,"path"],"# " e " 年份已更正 · " now)
             }
             closePrevious(id,prior); invalid[e]=1; invalidCount++
-        } else if(q["previous"]!="new" || (p in files)) error("Entity conflict")
+        } else if(q["previous"]!="new" || (!reader && p in files) || (reader && retired[e])) error("Entity conflict")
         row[s,"status"]="active"; row[id,"status"]="accepted"; row[id,"confirmed"]=now
         body="# " e " " row[id,"title"] "\n\n" row[id,"text"] "\n\n" row[id,"topic"] " · " row[id,"occurred"] " · " s " · " id
-        change(p,body "\n讲述 " row[s,"at"] " · 确认 " now " · " row[id,"sensitivity"] " · " row[id,"scope"])
+        if(reader) dirtyPage[p]=1
+        else change(p,body "\n讲述 " row[s,"at"] " · 确认 " now " · " row[id,"sensitivity"] " · " row[id,"scope"])
     } else if(op=="withdraw") {
         need("id reason"); reason=q["reason"]
         if(id~/^S-/ && row[id,"status"]~/^(active|pending)$/) {
+            if(reader && row[id,"session"]!="") dirtyPage[row[id,"path"]]=1
             row[id,"status"]="withdrawn"; row[id,"reason"]=reason; invalid[id]=1; invalidCount++
         } else if(!active[id]) error("Unknown active record")
         for(i=1;i<=count;i++){
@@ -289,8 +326,9 @@ BEGIN {
             if(!e || (e!=id && row[x,"source"]!=id)) continue
             if(row[x,"status"]=="accepted") {
                 invalid[e]=1; invalidCount++
-                change(row[x,"path"],"# " e " 已撤回 · " now)
+                if(!reader) change(row[x,"path"],"# " e " 已撤回 · " now)
             }
+            if(reader && row[x,"status"]~/^(accepted|historical)$/) dirtyPage[row[x,"path"]]=1
             if(row[x,"status"]~/^(accepted|pending|historical)$/) row[x,"status"]="withdrawn"
         }
         cursor("","")

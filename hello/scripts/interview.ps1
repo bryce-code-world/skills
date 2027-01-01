@@ -13,7 +13,7 @@ function Get-InterviewMatrix {
     $map=@(); $verify=@()
     $ready=$true; $complete=$true; $changed=$false
     for ($i=0;$i -lt $lines.Count;$i++) {
-        if ($expected[$i] -cnotmatch '^\| ([a-z.-]+|[0-9]{2}\.[0-9]{2}) \| ') {
+        if (($v5 -and ($expected[$i] -like '| ---*' -or ($expected[$i] -split ' \| ').Count -ne 7)) -or $expected[$i] -cnotmatch '^\| ([a-z][a-z.-]*|O-[0-9]{3}|[0-9]{2}\.[0-9]{2}) \| ') {
             if ($expected[$i] -cne $lines[$i]) { Fail 'Unexpected matrix content.' }
             continue
         }
@@ -59,12 +59,14 @@ function Get-InterviewMatrix {
             if ($cells[2] -ceq '基线必答' -and $status -cne 'declined') { $ready=$false }
         }
     }
-    if ($states.Count -ne 48) { Fail 'Incomplete matrix.' }
+    if ($states.Count -ne $(if ($v5) { 232 } else { 48 })) { Fail 'Incomplete matrix.' }
     if ($op -ceq 'mark' -and $states.Keys -cnotcontains $id) { Fail 'Unknown topic or domain.' }
     if ($op -ceq 'coverage') {
         $reply.states=$states; $reply.baseline_ready=$ready; $reply.coverage_complete=$complete
     } elseif ($op -ceq 'revisit') {
         $reply.verify=$verify
+    } elseif ($v5) {
+        $script:ReaderStatus=$states
     } else {
         Set-View '个人信息版图.md' $map
         $todo=@($rows.Values | Where-Object status -ceq pending | ForEach-Object { $_.id })
@@ -82,7 +84,7 @@ function Set-InterviewCursor($Focus,$Count,$PromptText) {
     $state | Add-Member -Force NoteProperty streak $Count
     $state | Add-Member -Force NoteProperty question $PromptText
     $reply.streak=$Count; $reply.checkpoint=($Count -ge 6)
-    Set-View $ProgressFile @("版本 $($state.progress_version) · $id · $Focus $Count","下一问 $PromptText")
+    if (!$v5) { Set-View $ProgressFile @("版本 $($state.progress_version) · $id · $Focus $Count","下一问 $PromptText") }
 }
 function Write-Exploration {
     Need-Fields $q 'id'
@@ -116,6 +118,7 @@ function Write-Exploration {
     $reply.path=$rel; $reply.decision=$status
 }
 function Close-SourceExplorations {
+    if ($v5) { return }
     foreach ($file in [IO.Directory]::EnumerateFiles((Join-Path $root '07-认知探索'),'X-*-对照.md','AllDirectories')) {
         $body=Read-Text $file
         if ($body -cmatch '(?m)^来源 (S-[a-zA-Z0-9_-]+) (S-[a-zA-Z0-9_-]+)$' -and

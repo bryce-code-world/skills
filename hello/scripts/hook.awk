@@ -120,7 +120,10 @@ BEGIN {
     }
     grant()
     if (mode=="pending") {
-        parse(readfile(root "/09-档案管理/02-审核与核实/候选处置索引.json"))
+        current=readfile(root "/_档案管理/系统/资料包/候选处置索引.json")
+        older=readfile(root "/09-档案管理/02-审核与核实/候选处置索引.json")
+        require((current!="") != (older!=""))
+        parse(current!=""?current:older)
         for(k in raw) if(split(k,path,SUBSEP)==3 && path[3]=="status" && raw[k]=="\"pending\"") total++
         print total+0; exit
     }

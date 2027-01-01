@@ -7,7 +7,7 @@ function Test-HistoryDay([string]$Day) {
 function Test-YearCorrection($item) {
     if ($item.kind -cne 'correction' -or $item.entity -cnotmatch '^[ED]-' -or
         $item.title -cne $prior.title -or !(Test-HistoryDay $item.occurred) -or
-        !$item.topic.EndsWith('/'+$item.occurred.Substring(0,4)) -or
+        (!$v5 -and !$item.topic.EndsWith('/'+$item.occurred.Substring(0,4))) -or
         [IO.File]::Exists((Get-JournalPath (Get-EntityPath $item $spec)))) { Fail 'Invalid year correction.' }
 }
 
@@ -42,7 +42,7 @@ function Set-HistoryProposal {
             $row.origin=$prior.origin
         }
     } elseif ($kind -ceq 'supplement' -and !$prior -and $q.entity -cmatch '^[ED]-') {
-        if (!(Test-HistoryDay $day) -or !$q.topic.EndsWith('/'+$day.Substring(0,4))) { Fail 'Invalid backfill date.' }
+        if (!(Test-HistoryDay $day) -or (!$v5 -and !$q.topic.EndsWith('/'+$day.Substring(0,4)))) { Fail 'Invalid backfill date.' }
     } elseif ($kind -cne 'baseline' -or $prior) { Fail 'Invalid history kind.' }
 }
 

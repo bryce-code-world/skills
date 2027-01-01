@@ -30,6 +30,7 @@ function extractSource(  j,s,m,line,raw,p) {
     remember(s)
     row[s,"at"]=now; row[s,"medium"]=m; row[s,"path"]=q["locator"]; row[s,"hash"]=materialHash
     row[s,"status"]="active"; row[s,"scope"]="private"; row[s,"sensitivity"]="high"
+    if(reader) row[s,"recorded"]=pv+1
     return s
 }
 function sameSubject(x,y) {
@@ -78,7 +79,7 @@ function stageSpan(s,n,  v,k,field,a,parts,j,d,ev,day,y,peer,parts2,total) {
         if(row[y,"status"]=="accepted" && "x" row[y,"title"]=="x" row[v,"title"] &&
            row[y,"entity"]~/^CL-/ && a["type"]~/^(fact|belief)$/) {
             split(row[y,"topic"],parts2,"/")
-            if(("x" substr(parts2[1],1,2) "." substr(parts2[2],1,2))=="x" d) {
+            if(("x" substr(parts2[1],1,2) "." substr(parts2[2],1,2))=="x" d || (reader && (row[y,"domain"]==d || domainOK(row[y,"topic"],d)))) {
                 if("x" row[y,"text"]=="x" row[v,"text"] && row[y,"occurred"]==row[v,"occurred"]) {
                     row[v,"status"]="support"; row[v,"parent"]=y
                 } else row[v,"related"]=y
@@ -118,7 +119,7 @@ function routeCandidate(v,e,s,t,  typ,parts,prefix) {
     if(row[v,"status"]!="pending" || row[v,"entity"]!="" || typ=="clue" ||
        row[v,"source"]!=s || "x" row[v,"text"]!="x" q["text"] || "x" row[v,"title"]!="x" q["title"] ||
        row[v,"occurred"]!=q["occurred"] || q["scope"]!="private" || q["sensitivity"]!="high" || dispute(v) ||
-       index(e,prefix)!=1 || (prefix=="CL-" && (substr(parts[1],1,2) "." substr(parts[2],1,2))!=row[v,"domain"])) error("Resolve or review extraction first")
+       index(e,prefix)!=1 || (prefix=="CL-" && (reader ? !domainOK(t,row[v,"domain"]) : (substr(parts[1],1,2) "." substr(parts[2],1,2))!=row[v,"domain"]))) error("Resolve or review extraction first")
 }
 function writeChecks(  path,j,v,notes,line,managed) {
     path="09-档案管理/02-审核与核实/未知与冲突.md"
@@ -128,6 +129,7 @@ function writeChecks(  path,j,v,notes,line,managed) {
         if(row[v,"domain"]!="" && row[v,"status"]=="pending" && (dispute(v) || row[row[v,"related"],"status"]=="accepted"))
             notes=notes "- 待核实 · " v " · " row[v,"title"] " · " row[v,"occurred"] " · " row[v,"source"] " · " (row[v,"related"]!=""?"对照 " row[v,"related"]:"候选不一致") "\n"
     }
+    if(reader) { if(notes!="" || flags!="" || statusFile in files) view(statusFile,notes flags); return }
     while((getline line < (root "/" path))>0) if(line=="<!-- hello:journal -->") managed=1
     close(root "/" path)
     if(notes!="" || managed) view(path,notes)

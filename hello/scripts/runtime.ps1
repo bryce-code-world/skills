@@ -70,7 +70,11 @@ function Get-Report {
         $cfg=[IO.File]::ReadAllText("$PSScriptRoot/../.hello/config.json")|ConvertFrom-Json
         if ($g.package_id -ceq $cfg.package_id -and $g.subject_id -ceq $cfg.subject_id -and $g.root -ceq $cfg.profile_root -and
             $g.state -ceq 'enabled' -and $g.excluded -ceq 'no' -and (Test-Running)) {
-            $index=[IO.File]::ReadAllText("$($g.root)/09-档案管理/02-审核与核实/候选处置索引.json")|ConvertFrom-Json
+            $admin=if ([IO.Directory]::Exists("$($g.root)/_档案管理")) {
+                if ([IO.Directory]::Exists("$($g.root)/09-档案管理") -or [IO.Directory]::Exists("$($g.root)/_档案管理/系统/版本与恢复/事务/pending")) { throw 'Unavailable profile.' }
+                '_档案管理/系统/资料包'
+            } else { '09-档案管理/02-审核与核实' }
+            $index=[IO.File]::ReadAllText("$($g.root)/$admin/候选处置索引.json")|ConvertFrom-Json
             $pending=@($index.PSObject.Properties | Where-Object { $_.Value.status -ceq 'pending' }).Count
         }
     } catch {}

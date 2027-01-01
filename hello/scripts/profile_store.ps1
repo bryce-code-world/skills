@@ -49,7 +49,7 @@ function Parse-Arguments([string[]]$Items) {
     $confirmedSeen = $false
     $simulateFailureSeen = $false
     $valueNames = @(
-        'root', 'input', 'summary-input', 'expected-version', 'kind', 'source', 'id',
+        'root', 'schema', 'input', 'summary-input', 'expected-version', 'kind', 'source', 'id',
         'capture-mode', 'next-review-at', 'review-stage', 'progress-input', 'session-id',
         'turn-id', 'expected-progress-version', 'target', 'destination', 'migration-id',
         'disposition', 'reason', 'merge-target'
@@ -84,7 +84,7 @@ function Validate-CommandArguments([string]$Name,[System.Collections.IDictionary
     $allowed = @{
         'resolve-root' = @('root')
         'journal' = @('root','input','target')
-        'init' = @('root')
+        'init' = @('root','schema')
         'bind' = @('root')
         'validate' = @('root')
         'status' = @('root')
@@ -1904,7 +1904,7 @@ try {
     if (@('init','bind','resolve-root','validate','status','rebuild-index') -ccontains $Command) {
         $probe = if ($values.ContainsKey('root')) { $values['root'] } elseif ($values.ContainsKey('target')) { $values['target'] } else { $env:HELLO_HOME }
         $bound = !$values.ContainsKey('root') -and !$values.ContainsKey('target') -and [IO.Directory]::Exists((Join-Path $PSScriptRoot '../.hello'))
-        if ($Command -in @('init','bind') -or $bound -or ($probe -and [IO.Directory]::Exists((Join-Path $probe '09-档案管理')))) {
+        if ($Command -in @('init','bind') -or $bound -or ($probe -and ([IO.Directory]::Exists((Join-Path $probe '09-档案管理')) -or [IO.Directory]::Exists((Join-Path $probe '_档案管理'))))) {
             . (Join-Path $PSScriptRoot 'layout4.ps1')
             Write-Json (Invoke-Layout4 $Command $values $confirmed)
             exit 0

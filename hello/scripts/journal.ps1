@@ -1,7 +1,9 @@
-﻿# Schema 4 interview journal. Stage a complete redo set before publishing any changes.
+﻿# Interview journal for schema 4 and 5. Stage a complete redo set before publishing any changes.
 . (Join-Path $PSScriptRoot 'interview.ps1')
 . (Join-Path $PSScriptRoot 'history.ps1')
 . (Join-Path $PSScriptRoot 'extraction.ps1')
+. (Join-Path $PSScriptRoot 'reader.ps1')
+. (Join-Path $PSScriptRoot 'judgment.ps1')
 $ReviewFile = '09-档案管理/02-审核与核实/候选处置索引.json'
 $InboxFile = '09-档案管理/02-审核与核实/待确认信息.md'
 $ProgressFile = '09-档案管理/01-访谈与回访/访谈进度.md'
@@ -22,7 +24,10 @@ function Need-Fields($Object,[string]$Names) {
     }
 }
 function Get-JournalPath($Rel) {
-    if ($Rel -match '(^/|[:\\"\x00-\x1f]|(^|/)\.{1,2}(/|$)|[. ](/|$))' -or
+    if ($v5) {
+        Assert-ReaderName $Rel
+        if ($Rel -cnotmatch $readerPattern -or $Rel -cmatch '^(随手记|_档案管理/使用说明)\.md$|^_档案管理/系统/(索引|版本与恢复)/|/manifest\.json$') { Fail 'Unsafe journal destination.' }
+    } elseif ($Rel -match '(^/|[:\\"\x00-\x1f]|(^|/)\.{1,2}(/|$)|[. ](/|$))' -or
         $Rel -cnotmatch '^(07-认知探索/0[3456]-[^/]+/X-[0-9]+-对照\.md$|0[1-6]-|08-应用成果/.+/说明\.md$|09-档案管理/0[123]-|09-档案管理/04-资料包管理/state\.json$|个人信息版图\.md$|个人全景档案\.md$|人生时间线\.md$)') {
         Fail 'Unsafe journal destination.'
     }
@@ -38,6 +43,10 @@ function Get-FileVersion($Path) {
 function Add-Change($Rel,$Text,$Copy=$null,$Delete=$false) {
     $dest = Get-JournalPath $Rel
     $old = Get-FileVersion $dest
+    if ($v5) {
+        if (($files.ContainsKey($Rel) -and $files[$Rel] -cne $old) -or (!$files.ContainsKey($Rel) -and $old -cne '-')) { Fail "Edit conflict: $Rel" }
+        if (!$Copy -and !$Delete -and $old -cne '-' -and (Read-Text $dest) -ceq $Text) { return $old }
+    }
     $file = Join-Path $stage ([string]($changes.Count+1))
     $new = '-'
     if (!$Delete) {
@@ -49,7 +58,7 @@ function Add-Change($Rel,$Text,$Copy=$null,$Delete=$false) {
     return $new
 }
 function Set-View($Rel,$Lines) {
-    $text = Read-Text (Get-JournalPath $Rel)
+    $text = if ($v5) { Get-ReaderPage $Rel } else { Read-Text (Get-JournalPath $Rel) }
     $head = ($text -split '(?m)^<!-- hello:journal -->',2)[0]
     [void](Add-Change $Rel ($head.TrimEnd()+"`n`n<!-- hello:journal -->`n"+($Lines -join "`n")+"`n"))
 }
@@ -172,6 +181,7 @@ function Invoke-Transfer {
     }
 }
 function Get-EntityPath($q,$spec) {
+    if ($v5) { return Get-ReaderEntityPath $q }
     $topic=$q.topic
     if ($q.entity.StartsWith('CL-')) {
         $paths=$spec.paths.PSObject.Properties.Name
@@ -189,25 +199,35 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
     Assert-LocalPath (Join-Path $install '.hello')
     $cfg=Read-LayoutJson (Join-Path $install '.hello/config.json')
     $root=(Resolve-ProfileRoot $Values.root $true).TrimEnd('\','/')
-    Assert-LocalPath $root
-    if ($cfg.config_version -ne 1 -or $root -ne $cfg.profile_root) { Fail 'Binding mismatch.' }
+    Assert-ProfileAncestors $root
+    if ($cfg.config_version -ne 1 -or $root -ne $cfg.profile_root.Replace('/','\')) { Fail 'Binding mismatch.' }
     $q=Read-LayoutJson ([IO.Path]::GetFullPath($Values.input))
     Need-Fields $q 'op'
     $op=$q.op
     $read=$op -cin 'resume','preview','context','plan','coverage','asof'
     if (!$read) { Require-Confirmed $Confirmed }
-    $spec=Read-LayoutJson (Join-Path $install 'assets/directory-schema.json')
-    $admin=Join-Path $root '09-档案管理/04-资料包管理'
-    $pending=Join-Path $admin '事务/pending'
+    $version = Get-LayoutVersion $root $null $false
+    $v5 = $version -eq 5
+    $layout = Get-LayoutPaths $root $version
+    $spec = Read-LayoutJson $layout.schema
+    $admin = $layout.admin
+    $pending = $layout.pending
+    if ($v5) {
+        Initialize-Reader
+        $readerPattern = Get-ReaderPattern $spec
+        $changedPages = @{}
+        $texts = @{}
+        $hydrated = @{}
+    }
     $lockDir=Join-Path $root '.hello-lock'
     $stage=Join-Path $lockDir 'stage'
     Enter-ProfileLock $root
     try {
-        foreach ($p in (Join-Path $root '09-档案管理'),$admin,(Join-Path $admin '事务'),$pending) { Assert-LocalPath $p }
+        foreach ($p in $admin,(Split-Path $pending -Parent),$pending) { Assert-LocalPath $p }
         $manifest=Read-LayoutJson (Join-Path $admin 'manifest.json')
         $state=Read-LayoutJson (Join-Path $admin 'state.json')
         foreach ($m in $manifest,$state) {
-            if ($m.schema_version -ne 4 -or $m.package_id -cne $cfg.package_id -or $m.subject_id -cne $cfg.subject_id) { Fail 'Package mismatch.' }
+            if ($m.schema_version -ne $version -or $m.package_id -cne $cfg.package_id -or $m.subject_id -cne $cfg.subject_id) { Fail 'Package mismatch.' }
         }
         if ($op -ceq 'recover') {
             Complete-Journal $false
@@ -217,6 +237,11 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         [void](Test-LayoutInventory $root $spec $false)
         $reply=@{ok=$true;command='journal';op=$op;profile_version=$state.profile_version;progress_version=$state.progress_version}
         if ($op -ceq 'recover') { return $reply }
+        if ($v5) {
+            $files = @{}
+            $snapshot = Read-LayoutJson (Join-Path $root '_档案管理/系统/索引/files.json')
+            foreach ($pair in $snapshot.files.PSObject.Properties) { $files.Add($pair.Name,$pair.Value) }
+        }
         $rows=[ordered]@{}
         foreach ($prop in (Read-LayoutJson (Join-Path $root $ReviewFile)).PSObject.Properties) {
             if ($prop.Name -cne $prop.Value.id -or $prop.Name -cnotmatch '^(C|S)-[a-zA-Z0-9_-]+$') { Fail 'Invalid record.' }
@@ -227,6 +252,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         if ($r -and $r.id -cne $id) { Fail 'Identifier case mismatch.' }
         $active=@{}
         foreach ($entry in $rows.Values) {
+            if ($v5 -and ($entry.status -cin 'accepted','historical' -or ($entry.session -and $entry.status -ceq 'active'))) { Read-ReaderText $entry }
             if ($entry.status -ceq 'accepted') { $active.Add($entry.entity,$entry) }
         }
         if ($op -ceq 'asof') { Get-StateOnDay; return $reply }
@@ -269,6 +295,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             $id="S-$($q.session)-$($q.turn)"
             $reply.source=$id
             if ($rows.Contains($id)) {
+                if ($v5 -and ($rows[$id].status -cne 'active' -or ($q.subject -and $q.subject -cne $rows[$id].subject) -or $q.prompt -cne $rows[$id].prompt)) { Fail 'Turn conflict.' }
                 foreach ($field in 'text','question','sensitivity','scope','focus') {
                     if ([string]$rows[$id].$field -cne [string]$q.$field) { Fail 'Turn conflict.' }
                 }
@@ -281,20 +308,37 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         [void][IO.Directory]::CreateDirectory($stage)
         $invalid=@()
         $reason=''
+        $studyOp = $op -cin 'explore','reflect','rule','revise','predict','reveal','assess'
+        if ($v5 -and $studyOp) {
+            Read-Study
+            Set-Study
+            Write-Study
+        } else {
         switch -CaseSensitive ($op) {
             {$_ -cin 'plan','import','rollback'} {
                 Invoke-Transfer
                 if ($read) { return $reply }
             }
+            {$_ -cin 'original','output'} { if (!$v5) { Fail 'Requires schema 5.' }; Add-ReaderAttachment }
+            'refresh' { if (!$v5) { Fail 'Requires schema 5.' }; Get-InterviewMatrix }
             'pause' { Set-InterviewCursor '' 0 '' }
             'mark' { Get-InterviewMatrix }
             'explore' { Write-Exploration }
             'reflect' { Write-Exploration }
             'turn' {
                 $path="06-访谈记录/$($q.session.Substring(0,4))/$($q.session)/$($q.turn).md"
-                if ([IO.File]::Exists((Get-JournalPath $path))) { Fail 'Turn exists.' }
+                if ($v5) { $path=Get-ReaderTurnPath }
+                elseif ([IO.File]::Exists((Get-JournalPath $path))) { Fail 'Turn exists.' }
                 $rows[$id]=[PSCustomObject]@{id=$id;path=$path;text=$q.text;focus=[string]$q.focus;question=$q.question;scope=$q.scope;sensitivity=$q.sensitivity;status='active';at=$now}
-                [void](Add-Change $path "# $id`n`n$($q.text)`n")
+                if ($v5) {
+                    $subject = if ($q.subject) { $q.subject } else { '访谈' }
+                    $rows[$id] | Add-Member NoteProperty subject $subject
+                    $rows[$id] | Add-Member NoteProperty session $q.session
+                    $rows[$id] | Add-Member NoteProperty recorded ([string]($state.profile_version+1))
+                    $rows[$id] | Add-Member NoteProperty turn $q.turn
+                    if ($q.prompt) { Need-Fields $q 'prompt'; $rows[$id] | Add-Member NoteProperty prompt $q.prompt }
+                    $changedPages[$path]=$true
+                } else { [void](Add-Change $path "# $id`n`n$($q.text)`n") }
                 $count=0
                 if ($q.focus) {
                     $count=1
@@ -321,7 +365,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                 if ($prior) {
                     if ($q.previous -cne $prior.id) { Fail 'Stale correction.' }
                     if ($path -cne $prior.path) { Test-YearCorrection $q }
-                } elseif ($q.previous -cne 'new' -or [IO.File]::Exists((Get-JournalPath $path)) -or
+                } elseif ($q.previous -cne 'new' -or (!$v5 -and [IO.File]::Exists((Get-JournalPath $path))) -or
                     ($rows.Values | Where-Object { $_.entity -eq $q.entity -and $_.status -eq 'withdrawn' })) { Fail 'Identifier in use.' }
                 $row=[ordered]@{status='pending';at=$now;path=$path}
                 foreach ($k in 'id','entity','source','title','topic','text','previous','scope','sensitivity','occurred') { $row[$k]=$q.$k }
@@ -331,6 +375,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                         if ($r.$key) { $row[$key]=$r.$key }
                     }
                 } elseif ($s.medium) { Fail 'Use the extracted candidate ID.' }
+                if ($v5) { Set-ReaderFields }
                 Set-HistoryProposal
                 $rows[$id]=[PSCustomObject]$row
             }
@@ -353,31 +398,33 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
                     if ($prior.id -cne $q.previous) { Fail 'Stale correction.' }
                     if ($r.path -cne $prior.path) {
                         Test-YearCorrection $r
-                        [void](Add-Change $prior.path "# $($r.entity) 年份已更正 · $now`n")
+                        if ($v5) { $changedPages[$prior.path]=$true } else { [void](Add-Change $prior.path "# $($r.entity) 年份已更正 · $now`n") }
                     }
                     Close-PreviousState; $invalid+=$prior.entity
-                } elseif ($q.previous -cne 'new' -or [IO.File]::Exists((Get-JournalPath $r.path))) { Fail 'Entity conflict.' }
+                } elseif ($q.previous -cne 'new' -or (!$v5 -and [IO.File]::Exists((Get-JournalPath $r.path))) -or ($v5 -and ($rows.Values | Where-Object { $_.entity -eq $r.entity -and $_.status -eq 'withdrawn' }))) { Fail 'Entity conflict.' }
                 $s=$rows[$r.source]
                 if ($s.status -cnotin 'active','pending') { Fail 'Source unavailable.' }
                 if ($s.status -ceq 'pending') { $s.status='active' }
                 $r.status='accepted'
                 $r | Add-Member NoteProperty confirmed $now
                 $body="# $($r.entity) $($r.title)`n`n$($r.text)`n`n$($r.topic) · $($r.occurred) · $($r.source) · $id`n讲述 $($s.at) · 确认 $now · $($r.sensitivity) · $($r.scope)`n"
-                [void](Add-Change $r.path $body)
+                if ($v5) { $changedPages[$r.path]=$true } else { [void](Add-Change $r.path $body) }
             }
             'withdraw' {
                 Need-Fields $q 'id reason'
                 $reason=$q.reason
                 if ($r -and $id.StartsWith('S-') -and $r.status -cin 'active','pending') {
                     $r.status='withdrawn'; $invalid+=$id
+                    if ($v5 -and $r.session) { $changedPages[$r.path]=$true }
                 } elseif (!$active[$id] -or $active[$id].entity -cne $id) { Fail 'Unknown active record.' }
                 foreach ($item in $rows.Values) {
                     if ($item.domain -and $item.source -ceq $id -and $item.status -cin 'pending','support') { $item.status='withdrawn' }
                     if (!$item.entity -or ($item.source -cne $id -and $item.entity -cne $id)) { continue }
                     if ($item.status -ceq 'accepted') {
                         $invalid+=$item.entity
-                        [void](Add-Change $item.path "# $($item.entity) 已撤回 · $now`n")
+                        if (!$v5) { [void](Add-Change $item.path "# $($item.entity) 已撤回 · $now`n") }
                     }
+                    if ($v5 -and $item.status -cin 'accepted','historical') { $changedPages[$item.path]=$true }
                     if ($item.status -cin 'pending','accepted','historical') { $item.status='withdrawn' }
                 }
                 Set-InterviewCursor '' 0 ''
@@ -385,10 +432,16 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             }
             default { Fail 'Unknown operation.' }
         }
+        }
+        if ($v5 -and !$studyOp -and $op -cin 'accept','withdraw','refresh') {
+            Read-Study
+            if ($Study.Count) { Write-Study }
+        }
         if ($reason -and $rows[$id]) { $rows[$id] | Add-Member -Force NoteProperty reason $reason }
         if ($op -cin 'accept','withdraw','propose','extract','reject','defer') { Get-InterviewMatrix }
-        if ($invalid.Count) {
-            foreach ($file in [IO.Directory]::EnumerateFiles((Join-Path $root '08-应用成果'),'说明.md','AllDirectories')) {
+        $outputDir = if ($v5) { '11-应用成果' } else { '08-应用成果' }
+        if ($invalid.Count -and [IO.Directory]::Exists((Join-Path $root $outputDir))) {
+            foreach ($file in [IO.Directory]::EnumerateFiles((Join-Path $root $outputDir),'说明.md','AllDirectories')) {
                 $body=Read-Text $file
                 if ($invalid | Where-Object { $body -cmatch ('(?<![a-zA-Z0-9_-])'+[regex]::Escape($_)+'(?![a-zA-Z0-9_-])') }) {
                     [void](Add-Change ($file.Substring($root.Length+1).Replace('\','/')) ("# 已失效 · $now`n"+$body))
@@ -397,6 +450,7 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
         }
         $state.profile_version++
         $reply.profile_version=$state.profile_version; $reply.progress_version=$state.progress_version
+        if ($v5) { Write-ReaderViews } else {
         $inbox=@(); $sources=@(); $overview=@(); $timeline=@()
         foreach ($row in $rows.Values) {
             $line="- $($row.id) · $($row.path)"
@@ -422,11 +476,13 @@ function Invoke-Journal($Values,$Confirmed,$Interrupt) {
             Set-View '人生时间线.md' @($timeline | Sort-Object | ForEach-Object { "- $_" })
             Write-PersonalChanges
         }
+        }
         [void](Add-Change $ReviewFile ((Convert-JournalJson $rows)+"`n"))
-        [void](Add-Change $LogFile ((Read-Text (Join-Path $root $LogFile))+"`n- $now · v$($state.profile_version) · $op $id $reason`n"))
+        $audit = ("- $now · v$($state.profile_version) · $op $id $reason").TrimEnd()
+        [void](Add-Change $LogFile ((Read-Text (Join-Path $root $LogFile))+"`n$audit`n"))
         [void](Add-Change $StateFile4 ((Convert-JournalJson $state)+"`n"))
         [IO.File]::WriteAllText((Join-Path $stage 'plan'),"$($cfg.package_id) $($cfg.subject_id)`n"+($changes -join "`n")+"`n",$script:Utf8)
-        [void][IO.Directory]::CreateDirectory((Join-Path $admin '事务'))
+        [void][IO.Directory]::CreateDirectory((Split-Path $pending -Parent))
         [IO.Directory]::Move($stage,$pending)
         Complete-Journal $Interrupt
         return $reply

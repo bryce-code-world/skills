@@ -17,7 +17,7 @@ function matrix(  path,line,mark,template,ref,c,n,i,key,proof,status,valid,chang
     ready=full="true"; states="{"
     while((getline template < matrixTemplate)>0) {
         i++; line=n?prev[i]:template
-        if(template ~ /^\| ([a-z.-]+|[0-9][0-9]\.[0-9][0-9]) \| /) {
+        if((!reader || split(template,ref,/ \| /)==7) && template ~ /^\| ([a-z][a-z.-]*|O-[0-9][0-9][0-9]|[0-9][0-9]\.[0-9][0-9]) \| /) {
             split(template,ref,/ \| /)
             if(split(line,c,/ \| /)!=7 || ref[1]!=c[1] || ref[2]!=c[2] || ref[3]!=c[3] || ref[5]!=c[5]) error("Invalid topic mapping")
             key=substr(c[1],3); status=c[4]; proof=c[6]
@@ -44,6 +44,7 @@ function matrix(  path,line,mark,template,ref,c,n,i,key,proof,status,valid,chang
                 line=c[1] " | " c[2] " | " c[3] " | " status " | " c[5] " | " proof " | " now " |"
                 changed=1
             }
+            if(reader && status~/^(conflicted|unknown|stale|declined|not_applicable|signals_only|partial)$/) flags=flags "- " key " · " status "\n"
             outline=outline "- " key " · " c[2] " · " status " · " proof "\n"
             if(status~/^(stale|conflicted|partial|unknown|signals_only)$/ ||
                 (status=="not_started" && c[3]=="基线必答" && (op!="revisit" || q["trigger"]=="first"))) {
@@ -58,7 +59,7 @@ function matrix(  path,line,mark,template,ref,c,n,i,key,proof,status,valid,chang
         body=body (i==1?"":"\n") line
     }
     close(matrixTemplate)
-    if(total!=48 || (n && n!=i)) error("Unexpected matrix layout")
+    if(total!=(reader?232:48) || (n && n!=i)) error("Unexpected matrix layout")
     if(op=="mark" && !foundMark) error("Unknown topic or domain")
     if(op=="coverage") result(",\"states\":" states "},\"baseline_ready\":" ready ",\"coverage_complete\":" full)
     comma2=""
@@ -73,6 +74,7 @@ function matrix(  path,line,mark,template,ref,c,n,i,key,proof,status,valid,chang
         if(q["trigger"]!~/^(first|quarterly|major)$/) error("Invalid trigger")
         result(reviewDate() ",\"trigger\":" quote(q["trigger"]) ",\"pending\":[" pendingList "],\"verify\":[" checkList "],\"changes\":[" changesList "]")
     }
+    if(reader) { if(changed) change(matrixPath,body); return }
     view("个人信息版图.md",outline)
     gsub(/"/,"",checkList); gsub(/"/,"",changesList)
     view("09-档案管理/01-访谈与回访/回访计划.md","- 首次及季度复核 · " checkList "\n- 待确认 ·" todo "\n- 重大变化 · " changesList)
@@ -85,7 +87,7 @@ function cursor(f,prompt,  nextCount) {
     nextCount=(f==""?0:(focus==f && streak<6?streak+1:1))
     focus=f; streak=nextCount; question=prompt; cv++
     extra=extra pace()
-    view(progressFile,"版本 " cv " · " id " · " focus " " streak "\n下一问 " question)
+    if(!reader) view(progressFile,"版本 " cv " · " id " · " focus " " streak "\n下一问 " question)
 }
 function checkFocus(f,  line,ok) {
     while((getline line < matrixTemplate)>0) if(index(line,"| " f " | ")==1) ok=1

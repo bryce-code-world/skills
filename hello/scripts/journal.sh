@@ -10,10 +10,16 @@ journal_clean() {
 }
 
 journal_check_path() {
-  case "$1" in
+  if [ "$layout_version" = 5 ]; then
+    case "$1" in
+      随手记.md|*'/manifest.json'|_档案管理/系统/版本与恢复/*|_档案管理/系统/索引/*) fail 'Invalid transaction path.' ;;
+      首页.md|0[1-9]-*|1[01]-*|_档案管理/*.md|_档案管理/系统/资料包/*.json) ;;
+      *) fail 'Invalid transaction path.' ;;
+    esac
+  else case "$1" in
     07-认知探索/0[3456]-*/X-*-对照.md|0[1-6]-*|08-应用成果/*/说明.md|09-档案管理/0[123]-*|09-档案管理/04-资料包管理/state.json|个人信息版图.md|个人全景档案.md|人生时间线.md) ;;
     *) fail 'Invalid transaction path.' ;;
-  esac
+  esac; fi
   case "/$1/" in *'/../'*|*'/./'*|*'//'*|*'\'*|*':'*|*'"'*) fail 'Unsafe path.' ;; esac
   dir=$ROOT
   rest=$1
@@ -80,6 +86,7 @@ journal_complete() {
     [ "$n" -gt 0 ] || fail 'Empty transaction.'
   } < "$pending/plan"
   COMMAND=rebuild-index
+  publishing=1
   v4_inventory
   COMMAND=journal
   mv "$pending" "$stage" || fail 'Cannot finish transaction.'
@@ -87,13 +94,15 @@ journal_complete() {
 
 journal_run() {
   stage=$write_lock/stage
-  pending=$admin/事务/pending
+  pending=$ROOT/$transaction/pending
   archive=05-原始资料/09-其他授权材料/旧包/年份待核实/
+  if [ "$layout_version" = 5 ]; then archive=10-原件与访谈/原件/旧包/年份待核实/; fi
   trap journal_clean EXIT
-  [ ! -L "$admin/事务" ] && [ ! -L "$pending" ] || fail 'Linked transaction.'
+  [ ! -L "$ROOT/$transaction" ] && [ ! -L "$pending" ] || fail 'Linked transaction.'
   [ -n "$INPUT" ] || fail 'Missing --input.'
   case "$INPUT" in [A-Za-z]:*) INPUT=$(cygpath -u "$INPUT") || fail 'Invalid input.' ;; esac
   [ -f "$INPUT" ] && [ ! -L "$INPUT" ] && cp "$INPUT" "$work/request" || fail 'Invalid request.'
+  request_file=$INPUT
   INPUT=$work/request
   v4_get "$INPUT" op
   op=$values
@@ -110,10 +119,21 @@ EOF
   [ ! -e "$pending" ] || fail 'Interrupted journal; recover first.'
   v4_inventory
   old=; material_hash=; material=
-  if [ "$op" = extract ] && [ -n "$TARGET_ARG" ]; then
+  if { [ "$op" = extract ] || [ "$op" = original ] || [ "$op" = output ]; } && [ -n "$TARGET_ARG" ]; then
     case "$TARGET_ARG" in [A-Za-z]:*) TARGET_ARG=$(cygpath -u "$TARGET_ARG") || fail 'Invalid original.' ;; esac
     [ -f "$TARGET_ARG" ] && [ ! -L "$TARGET_ARG" ] || fail 'Missing original.'
     material=$TARGET_ARG
+    if [ "$op" = original ] || [ "$op" = output ]; then
+      ancestor=$material
+      while [ -n "$ancestor" ]; do
+        [ ! -L "$ancestor" ] || fail 'Linked input.'
+        case "$ancestor" in */*) ancestor=${ancestor%/*} ;; *) break ;; esac
+      done
+      folder=$(cd -P "$(dirname "$material")" && pwd) || fail 'Invalid input.'
+      material=$folder/${material##*/}
+      case "$material" in "$ROOT"/*|"$install"/*) fail 'Choose a separate original.' ;; esac
+      [ ! "$material" -ef "$request_file" ] || fail 'Choose a separate input.'
+    fi
     material_hash=$(journal_hash "$material") || fail 'Cannot verify original.'
   fi
   case "$op" in plan|import|rollback) journal_plan ;; esac
@@ -121,8 +141,8 @@ EOF
   HELLO_MATERIAL="$material" LC_ALL=C awk -v materialHash="$material_hash" -v mode=journal -v schema="$spec" -v request="$INPUT" -v root="$ROOT" -v old="$old" \
       -v now="$(utc_now)" -v pkg="$pkg" -v subid="$subid" -v pv="$pv" -v cv="$cv" -v capture="$capture" \
       -v stage="$stage" -v archive="$archive" -v work="$work" -v hashes="$work/hashes" \
-      -v matrixTemplate="$SCRIPT_DIR/../assets/profile-templates/target-package/主题覆盖矩阵.md" \
-      -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/interview.awk" -f "$SCRIPT_DIR/history.awk" -f "$SCRIPT_DIR/extraction.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
+      -v layoutVersion="$layout_version" -v matrixTemplate="$matrix_template" \
+      -f "$SCRIPT_DIR/layout4.awk" -f "$SCRIPT_DIR/reader.awk" -f "$SCRIPT_DIR/judgment.awk" -f "$SCRIPT_DIR/interview.awk" -f "$SCRIPT_DIR/history.awk" -f "$SCRIPT_DIR/extraction.awk" -f "$SCRIPT_DIR/journal.awk" /dev/null > "$work/response" 2> "$work/errors" || fail "$(cat "$work/errors")"
   if [ -s "$work/changes" ]; then
     printf '%s %s\n' "$pkg" "$subid" > "$stage/plan" || fail 'Cannot stage.'
     n=0
@@ -138,7 +158,12 @@ EOF
       while IFS="$tab" read -r name sum orig; do
         n=$((n+1))
         journal_check_path "$name"
-        [ ! -e "$ROOT/$name" ] && cp "$old/$orig" "$stage/$n" &&
+        input_file=$old/$orig
+        if [ "$op" = original ] || [ "$op" = output ]; then
+          input_file=$material
+          if [ "$op" = output ] && [ -e "$ROOT/${name%/*}" ]; then fail 'Choose a new edition.'; fi
+        fi
+        [ ! -e "$ROOT/$name" ] && cp "$input_file" "$stage/$n" &&
           [ "$(journal_hash "$stage/$n")" = "$sum" ] || fail 'Legacy data changed or destination exists.'
         printf '%s\t%s\t%s\n' '-' "$sum" "$name" >> "$stage/plan" || fail 'Cannot stage.'
       done < "$work/copies"
@@ -150,7 +175,7 @@ EOF
         printf '%s\t%s\t%s\n' "$sum" '-' "$name" >> "$stage/plan" || fail 'Cannot stage.'
       done < "$work/deletes"
     fi
-    mkdir -p "$admin/事务" && mv "$stage" "$pending" || fail 'Cannot start transaction.'
+    mkdir -p "$ROOT/$transaction" && mv "$stage" "$pending" || fail 'Cannot start transaction.'
     journal_complete
   fi
   cat "$work/response"

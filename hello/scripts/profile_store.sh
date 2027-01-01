@@ -3,6 +3,9 @@
 set -u
 umask 077
 
+# Keep non-ASCII paths intact before invoking dirname, pwd or cygpath.
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" in C|POSIX) export LC_ALL=C.UTF-8 ;; esac
+
 COMMAND=${1-}
 [ -n "$COMMAND" ] || { printf '%s\n' '{"ok":false,"command":"","error":"Command is required."}'; exit 2; }
 shift
@@ -17,6 +20,7 @@ if [ "$COMMAND" != self-test ] && [ "${HELLO_SELF_TEST_ACTIVE-}" = 1 ]; then
 fi
 
 ROOT_ARG=
+INIT_SCHEMA=
 ROOT_ARG_SET=false
 INPUT=
 SUMMARY_INPUT=
@@ -94,7 +98,7 @@ while [ "$#" -gt 0 ]; do
   case $1 in
     --confirmed) [ "$CONFIRMED_SEEN" = false ] || fail 'Duplicate option: --confirmed'; OPTION_NAMES="$OPTION_NAMES confirmed"; CONFIRMED=true; CONFIRMED_SEEN=true; shift ;;
     --simulate-failure) [ "$SIMULATE_FAILURE_SEEN" = false ] || fail 'Duplicate option: --simulate-failure'; OPTION_NAMES="$OPTION_NAMES simulate-failure"; SIMULATE_FAILURE=true; SIMULATE_FAILURE_SEEN=true; shift ;;
-    --root|--input|--summary-input|--expected-version|--kind|--source|--id|--disposition|--reason|--merge-target|--capture-mode|--next-review-at|--review-stage|--session-id|--turn-id|--progress-input|--expected-progress-version|--target|--destination|--migration-id)
+    --root|--schema|--input|--summary-input|--expected-version|--kind|--source|--id|--disposition|--reason|--merge-target|--capture-mode|--next-review-at|--review-stage|--session-id|--turn-id|--progress-input|--expected-progress-version|--target|--destination|--migration-id)
       [ "$#" -ge 2 ] || fail "Missing value for $1"
       case $2 in
         --*) fail "Missing value for $1" ;;
@@ -105,6 +109,7 @@ while [ "$#" -gt 0 ]; do
       OPTION_NAMES="$OPTION_NAMES $option_name"
       case $1 in
         --root) ROOT_ARG=$2; ROOT_ARG_SET=true ;;
+        --schema) INIT_SCHEMA=$2; case "$2" in 4|5) ;; *) fail "Invalid schema." ;; esac ;;
         --input) INPUT=$2 ;;
         --summary-input) SUMMARY_INPUT=$2 ;;
         --expected-version) EXPECTED_VERSION=$2 ;;
@@ -139,7 +144,7 @@ validate_command_arguments() {
   for option in $OPTION_NAMES; do
     case "$COMMAND:$option" in
       journal:root|journal:input|journal:target|journal:confirmed|journal:simulate-failure) ;;
-      resolve-root:root|init:root|bind:root|validate:root|status:root) ;;
+      resolve-root:root|init:root|init:schema|bind:root|validate:root|status:root) ;;
       configure:root|configure:capture-mode|configure:next-review-at|configure:review-stage) ;;
       record-disclosure:root|record-disclosure:capture-mode) ;;
       diff:root|diff:input) ;;
@@ -2836,7 +2841,7 @@ case $COMMAND in
     if [ "$ROOT_ARG_SET" = false ]; then probe=${HELLO_HOME-}; fi
     if [ "$COMMAND" = init ] || [ "$COMMAND" = bind ] ||
        { [ "$ROOT_ARG_SET" = false ] && [ -d "$SCRIPT_DIR/../.hello" ]; } ||
-       { [ -n "$probe" ] && [ -d "$probe/09-档案管理" ]; }; then
+       { [ -n "$probe" ] && { [ -d "$probe/09-档案管理" ] || [ -d "$probe/_档案管理" ]; }; }; then
       . "$SCRIPT_DIR/layout4.sh"
       v4_run
       exit 0

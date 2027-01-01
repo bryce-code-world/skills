@@ -6,6 +6,13 @@ $utf = [Text.UTF8Encoding]::new($false,$true)
 $install = Split-Path $PSScriptRoot -Parent
 function Read-ObjectFile($path) { [IO.File]::ReadAllText($path,$utf) | ConvertFrom-Json }
 $permissionFile = "$install/.hello/codex-session.json"
+function Get-ProfileAdmin($Root) {
+    if ([IO.Directory]::Exists("$Root/_档案管理")) {
+        if ([IO.Directory]::Exists("$Root/09-档案管理") -or [IO.Directory]::Exists("$Root/_档案管理/系统/版本与恢复/事务/pending")) { throw 'Unavailable profile.' }
+        return "$Root/_档案管理/系统/资料包"
+    }
+    return "$Root/09-档案管理/04-资料包管理"
+}
 function Get-SessionPermission {
     if (![IO.File]::Exists($permissionFile)) { return }
     $grant = Read-ObjectFile $permissionFile
@@ -14,8 +21,8 @@ function Get-SessionPermission {
         $binding.config_version -ne 1 -or !$binding.package_id -or !$binding.subject_id -or
         $grant.root -cne $binding.profile_root -or $grant.package_id -cne $binding.package_id -or
         $grant.subject_id -cne $binding.subject_id) { return }
-    $state = Read-ObjectFile "$($grant.root)/09-档案管理/04-资料包管理/state.json"
-    if ($state.schema_version -ne 4 -or $state.capture_mode -cnotin 'prompt','auto-stage' -or
+    $state = Read-ObjectFile "$(Get-ProfileAdmin $grant.root)/state.json"
+    if ($state.schema_version -notin 4,5 -or $state.capture_mode -cnotin 'prompt','auto-stage' -or
         $state.package_id -cne $binding.package_id -or $state.subject_id -cne $binding.subject_id) { return }
     $state | Add-Member -NotePropertyName globalSession -NotePropertyValue ($grant.scope -is [string] -and $grant.scope -ceq 'global')
     return $state
@@ -148,14 +155,14 @@ function Test-Grant {
     if ($approved -and !$approved.Equals([IO.File]::ReadAllText("$PrivateDir/approved.txt",$utf))) { return $false }
     if ([IO.File]::ReadAllText("$PrivateDir/grant.json",$utf) -cne $rawGrant) { return $false }
     $cfg = Read-ObjectFile "$install/.hello/config.json"
-    $admin = "$($g.root)/09-档案管理/04-资料包管理"
+    $admin = Get-ProfileAdmin $g.root
     $state = Read-ObjectFile "$admin/state.json"
     foreach ($obj in @($cfg,$state,(Read-ObjectFile "$admin/manifest.json"))) {
         if (!$obj.package_id -or !$obj.subject_id -or $obj.package_id -cne $g.package_id -or
             $obj.subject_id -cne $g.subject_id) { return $false }
     }
     return ($cfg.config_version -eq 1 -and $cfg.profile_root -ceq $g.root -and
-        $state.schema_version -eq 4 -and $state.capture_mode -cin 'prompt','auto-stage' -and
+        $state.schema_version -in 4,5 -and $state.capture_mode -cin 'prompt','auto-stage' -and
         ![IO.Directory]::Exists("$admin/事务/pending"))
 }
 function Invoke-LocalExtractor {
@@ -307,7 +314,7 @@ function Invoke-HelloHook {
     [void][IO.Directory]::CreateDirectory($work)
     $file = "$work/request.json"
     try {
-        $state = Read-ObjectFile "$($g.root)/09-档案管理/04-资料包管理/state.json"
+        $state = Read-ObjectFile "$(Get-ProfileAdmin $g.root)/state.json"
         if (!(Test-Grant)) { return }
         $result = Invoke-LocalExtractor
         if (!$result -or !(Test-Grant)) { return }

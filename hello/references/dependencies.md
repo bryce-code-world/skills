@@ -2,11 +2,11 @@
 
 本 Skill 的访谈、候选识别、资料维护和上下文生成没有外部运行时强依赖。
 
-确定性存储优先使用系统原生适配器：Windows PowerShell 5.1 及以上，或 POSIX `sh` 和系统基础工具。Python 3.8 及以上可独立执行目录管理和旧版操作。新版 `journal` 由平台原生脚本执行，Python 入口转交 Windows PowerShell 或 `/bin/sh`，不要求用户安装 Python。POSIX 端使用系统 awk、iconv、find、mktemp 和 SHA-256 工具（sha256sum、shasum 或 openssl 之一）。缺少必要工具时停写并使用具备这些工具的受支持环境。
+确定性存储优先使用系统原生适配器：Windows PowerShell 5.1 及以上，或 POSIX `sh` 和系统基础工具。日常建档和访谈不要求安装 Python。第 4 和第 5 版由平台原生脚本执行，Python 入口转交 Windows PowerShell 或 `/bin/sh`。可选的[迁移和手工核对](reader.md)、旧版操作与开发测试使用 Python 3.8 及以上标准库。POSIX 端使用系统 awk、iconv、find、mktemp 和 SHA-256 工具（sha256sum、shasum 或 openssl 之一）。缺少必要工具时停写并使用具备这些工具的受支持环境。
 
 开发回归使用 Python 标准库 unittest。运行 `python -B -m unittest discover -s tests -v`，可设置 `HELLO_TEST_ADAPTER=ps1` 或 `sh` 在对应平台直接验证原生入口。测试只使用临时安装和虚构资料。
 
-## 1.3.0 安装与交接
+## 2.0.0 安装与交接
 
 [发布清单](package.json)列出完整安装文件。升级只替换清单内的代码、模板和说明，保留安装目录下的 `.hello/`。安装不自动建档或开启 Hook。
 
@@ -17,9 +17,9 @@
 
 ## 离线复验
 
-在独立安装根目录运行 `python -B -m unittest discover -s tests -v`。交接用例默认交替使用当前平台原生脚本和 Python。Windows 设置 `HELLO_TEST_WSL` 为已安装的 Ubuntu 发行版名后运行 `python -B -m unittest discover -s tests -p test_release.py -v`，可让 PowerShell、WSL Shell 与 Python 交叉读写同一临时包。未设置时不能据此宣称完成跨系统实测。Python 只用于开发测试和可选入口。
+在独立安装根目录运行 `python -B -m unittest discover -s tests -v`。交接用例默认交替使用当前平台原生脚本和 Python。Windows 设置 `HELLO_TEST_WSL` 为已安装的 Ubuntu 发行版名后运行 `python -B -m unittest discover -s tests -p test_release.py -v`，可让 PowerShell、WSL Shell 与 Python 交叉读写同一临时包。未设置时不能据此宣称完成跨系统实测。可选辅助工具同样需要原生适配器完成校验和事务。
 
-已验证 Windows 和 WSL Ubuntu。macOS 及真实宿主逐轮感知尚未完成验收。[Hook](hooks.md) 仅供本地隔离测试。
+第 5 版使用 Windows PowerShell 和 Windows 上的 Git Bash 做本地回归。Linux、macOS 和真实宿主逐轮感知需分别实机验收。[Hook](hooks.md) 只在本人另行授权的范围内启用，后台队列限隔离验证。
 
 ## 更新检查
 

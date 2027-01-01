@@ -31,6 +31,7 @@ function Get-ExtractSource {
     }
     $sid="S-input-$($state.profile_version)"
     $rows.Add($sid,[PSCustomObject]@{id=$sid;at=$now;medium=$q.medium;path=$q.locator;hash=$hash;status='active';scope='private';sensitivity='high'})
+    if ($v5) { $rows[$sid] | Add-Member NoteProperty recorded ([string]($state.profile_version+1)) }
     return $sid
 }
 
@@ -92,7 +93,8 @@ function Write-Extraction {
             if ($peer.status -ceq 'accepted' -and $peer.title -ceq $entry.title -and
                 $peer.entity -cmatch '^CL-' -and $entry.type -cin 'fact','belief') {
                 $parts=$peer.topic.Split('/')
-                if (($parts[0].Substring(0,2)+'.'+$parts[1].Substring(0,2)) -ceq $entry.domain) {
+                if (($parts.Count -gt 1 -and ($parts[0].Substring(0,2)+'.'+$parts[1].Substring(0,2)) -ceq $entry.domain) -or
+                    ($v5 -and ($peer.domain -ceq $entry.domain -or (Test-ReaderDomain $peer.topic $entry.domain)))) {
                     if ($peer.text -ceq $entry.text -and $peer.occurred -ceq $day) {
                         $entry.status='support'
                         $entry | Add-Member -Force NoteProperty parent $peer.id
@@ -118,8 +120,8 @@ function Test-ExtractionRoute($entry) {
         (Test-Dispute $entry)) { Fail 'Resolve or review the extraction first.' }
     if ($entry.related -and $rows[$entry.related].status -ceq 'accepted' -and $q.previous -cne $entry.related) { Fail 'Compare existing entry first.' }
     $prefix=switch ($entry.type) { 'event' {'E-'} 'decision' {'D-'} default {'CL-'} }
-    if (!$q.entity.StartsWith($prefix) -or ($prefix -eq 'CL-' -and
-        ($q.topic -split '/')[0].Substring(0,2)+'.'+($q.topic -split '/')[1].Substring(0,2) -cne $entry.domain)) { Fail 'Different domain or type.' }
+    if (!$q.entity.StartsWith($prefix) -or ($prefix -eq 'CL-' -and $(if ($v5) { !(Test-ReaderDomain $q.topic $entry.domain) }
+        else { ($q.topic -split '/')[0].Substring(0,2)+'.'+($q.topic -split '/')[1].Substring(0,2) -cne $entry.domain }))) { Fail 'Different domain or type.' }
 }
 
 function Write-Checks {
@@ -131,5 +133,11 @@ function Write-Checks {
             $notes+="- 待核实 · $($item.id) · $($item.title) · $($item.occurred) · $($item.source) · $compare"
         }
     }
-    if ($notes.Count -or (Read-Text (Get-JournalPath $ChecksFile)).Contains('<!-- hello:journal -->')) { Set-View $ChecksFile $notes }
+    if ($v5) {
+        foreach ($key in $script:ReaderStatus.Keys) {
+            $status = $script:ReaderStatus[$key]
+            if ($status -cin 'conflicted','unknown','stale','declined','not_applicable','signals_only','partial') { $notes += "- $key · $status" }
+        }
+        if ($notes.Count -or $files.ContainsKey($ChecksFile)) { Set-View $ChecksFile $notes }
+    } elseif ($notes.Count -or (Read-Text (Get-JournalPath $ChecksFile)).Contains('<!-- hello:journal -->')) { Set-View $ChecksFile $notes }
 }

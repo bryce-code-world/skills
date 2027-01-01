@@ -85,23 +85,19 @@ https://github.com/bryce-code-world/skills/tree/main/ai-multi-media-kit
 
 ## 你好
 
-适用于：
+Hello 2.0.0 默认建立[本人可读的个人档案](hello/references/reader.md)。从 `首页.md` 按生活主题、时间或来源查找。在 `随手记.md` 自己记事，授权整理后才进入审核。
 
-- 通过分阶段访谈建立个人背景基线。
-- 在普通会话中识别具有长期价值的个人经历和现实变化；默认提示确认，用户可显式开启自动暂存。
-- 定期审核候选信息，更新可追溯的个人资料包；目标布局中的《个人全景档案》是聚合索引，兼容 schema 2 仍保留根级综合档案。
-- 为新的 AI 或具体任务生成最小必要个人背景。
+- [访谈](hello/references/interview-method.md)按本人节奏进行，支持[从多种材料提取候选](hello/references/extraction.md)。逐条核实后才能入档。
+- [信息版图](hello/references/coverage.md)按 17 个访谈主题、31 个领域和 184 个观察项分别核对。拒答、未知和冲突分开记录。
+- [探索选择与判断](hello/references/exploration.md)时区分本人说法和模型假设，事前记录预测，修订后用新机会复验。
+- [档案更新](hello/references/journal.md)支持续访、更正、撤回、按日回看和按任务提供获准的最少背景。
 
-候选信息默认只进入待确认区。未经逐条审核确认，不会写入权威档案。
+[存储命令](hello/references/profile-store-contract.md)写入时必须显式传入已授权的 `--root`。按[交接与回退说明](hello/references/dependencies.md)保留本机 `.hello/`。已有第 4 版包继续可用，迁移另行确认并写入新副本。
 
-为防止探针或参数丢失误写个人资料，所有会改变资料空间的存储命令都必须显式传入已授权的 `--root`；`HELLO_HOME` 仅作为只读探针的回退。
-
-普通会话中的隐式发现只有在宿主按每轮消息调用 Hook 且允许隐式调用时才可发生；安装 `hello` 本身不提供后台扫描或跨会话读取。1.3.0 支持[跨平台交接与回退](hello/references/dependencies.md)、[持续回访和按需生成背景](hello/references/journal.md#持续回访与授权输出)，[Windows Codex 会话 Hook](hello/references/hooks.md)可由本人授权全局自动识别，也可仅在主动开启的会话暂存候选。集中审核后再入档。后台队列仅限隔离验证。支持[从多类材料提取待审候选](hello/references/extraction.md)、[个人变化日志与按日回看](hello/references/journal.md#个人变化与按日回看)。支持[深度访谈](hello/references/interview-method.md)和[认知探索](hello/references/exploration.md)，按 17 个主题、31 个领域分别核对[覆盖情况](hello/references/coverage.md)。支持 schema 4 [访谈续接、逐条确认、更正撤回及旧包隔离迁移](hello/references/journal.md)。升级时保留安装目录的 `.hello/`，已有资料不自动迁移。详见[存储协议](hello/references/profile-store-contract.md)。
-
-使用示例：
+[Windows Codex 会话 Hook](hello/references/hooks.md)需另行授权。安装本身不会开启后台采集或读取其他会话。后台队列仅限隔离验证。
 
 ```text
-使用 $hello 通过持续访谈建立我的个人全景档案。
+使用 $hello 从一件我想谈的事开始，每次只问一个问题，记录前先征求我的同意。
 ```
 
 ## 鹰眼

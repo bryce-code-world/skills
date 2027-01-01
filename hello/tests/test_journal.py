@@ -33,7 +33,7 @@ class Journal(unittest.TestCase):
         self.adapter = os.getenv("HELLO_TEST_ADAPTER", "py")
         for part in ("assets", "scripts"):
             shutil.copytree(SKILL / part, self.app / part)
-        self.cli("init", "--confirmed")
+        self.cli("init", "--schema", "4", "--confirmed")
         self.version = self.progress = 1
 
     def cli(self, op, *args, ok=True):

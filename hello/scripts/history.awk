@@ -7,7 +7,7 @@ function validDay(day,  y,m,d,limit) {
 }
 function checkYearCorrection(typ,e,title,day,topic,prev,p) {
     if(typ!="correction" || e!~/^[ED]-/ || title!=row[prev,"title"] || !validDay(day) ||
-       substr(topic,length(topic)-3)!=substr(day,1,4) || (p in files)) error("Invalid year correction")
+       (!reader && substr(topic,length(topic)-3)!=substr(day,1,4)) || (p in files)) error("Invalid year correction")
 }
 function stateOnDay(  j,v,day) {
     need("id date"); day=q["date"]
@@ -39,7 +39,7 @@ function historyProposal(v,prev,  typ,day,e,old) {
             row[v,"origin"]=row[prev,"origin"]
         }
     } else if(typ=="supplement" && prev=="" && e~/^[ED]-/) {
-        if(!validDay(day) || substr(q["topic"],length(q["topic"])-3)!=substr(day,1,4)) error("Invalid backfill date")
+        if(!validDay(day) || (!reader && substr(q["topic"],length(q["topic"])-3)!=substr(day,1,4))) error("Invalid backfill date")
     } else if(typ!="baseline" || prev!="") error("Invalid history kind")
 }
 function closePrevious(v,prev) {

@@ -75,23 +75,19 @@ Every skill release must also bump the semantic version in its `references/relea
 
 ## Hello
 
-Use it for:
+Hello 2.0.0 creates a [readable personal profile](hello/references/reader.md) by default. Start at `首页.md` to browse by topic, time or source. Keep private notes in `随手记.md` until you choose to review them.
 
-- Building a personal context baseline through phased interviews.
-- Detecting durable personal experiences and real-life changes in ordinary conversations, prompting before staging by default with explicit opt-in for automatic staging.
-- Reviewing candidates and updating a traceable profile package; the panorama file is an aggregate index in the target layout, while compatibility spaces retain the root legacy profile.
-- Generating the minimum necessary background for a new AI or a specific task.
+- Follow an [interview](hello/references/interview-method.md) at your own pace or [extract candidates](hello/references/extraction.md) from approved material. Review each item before acceptance.
+- Track [coverage](hello/references/coverage.md) separately for 17 interview topics, 31 domains and 184 observations. Keep unanswered questions, declined topics and conflicting evidence distinct.
+- [Compare decisions](hello/references/exploration.md) while separating personal statements from hypotheses. Record predictions before outcomes and test revised rules on new occasions.
+- [Resume, correct or withdraw records](hello/references/journal.md), review earlier states and share only the minimum approved context for a task.
 
-Candidates go only to a pending area by default. They cannot enter the authoritative profile without item-by-item review and confirmation.
+Every [write operation](hello/references/profile-store-contract.md) requires an explicitly authorized `--root`. Preserve the installation’s `.hello/` folder during [upgrades and handoff](hello/references/dependencies.md). Existing schema 4 profiles remain usable. Migration requires confirmation and produces a new copy.
 
-To prevent a probe or dropped argument from writing to the wrong personal space, every storage command that changes a profile must receive an explicit authorized `--root`; `HELLO_HOME` is only a fallback for read-only probes.
-
-Implicit discovery in ordinary conversations works only when the host invokes the skill through a per-turn Hook and allows implicit invocation; installing `hello` does not provide background scanning or cross-conversation access. Version 1.3.0 supports [cross-platform handoff and rollback](hello/references/dependencies.md) as well as [follow-ups and scoped briefs](hello/references/journal.md#持续回访与授权输出). The optional [Codex session hook for Windows](hello/references/hooks.md) can automatically stage candidates for later review either across locally authorized sessions by default or only after explicit activation. Use `$hello off` to opt out of a session and `$hello on` to resume. Confirmation is required before acceptance. Background processing remains limited to isolated tests. Hello supports [evidence-based candidate extraction](hello/references/extraction.md) and [personal change history and date-based recall](hello/references/journal.md#个人变化与按日回看). Hello supports [adaptive interviews](hello/references/interview-method.md), [reflection across experiences](hello/references/exploration.md), and [coverage tracking](hello/references/coverage.md) across 17 topics and 31 domains. It supports [resuming interviews, reviewing individual changes, correcting or withdrawing records, and isolated migration](hello/references/journal.md) for schema 4. Preserve the installation's `.hello/` on upgrade. Existing data is never migrated automatically. See the [storage contract](hello/references/profile-store-contract.md).
-
-Example:
+The [Windows Codex session hook](hello/references/hooks.md) requires separate authorization. Installation does not enable background capture or access to other conversations. The background queue is for isolated tests only.
 
 ```text
-Use $hello to build my personal context profile through an ongoing interview.
+Use $hello to discuss one experience at a time. Ask before saving anything.
 ```
 
 ## Eagle Eye

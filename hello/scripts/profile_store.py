@@ -155,6 +155,7 @@ def require_confirmed(confirmed: bool) -> None:
 
 VALUE_OPTIONS = {
     "root",
+    "schema",
     "input",
     "summary-input",
     "expected-version",
@@ -3356,6 +3357,8 @@ def build_parser() -> argparse.ArgumentParser:
     root_argument(sub.add_parser("resolve-root"))
     for name in ("init", "bind"):
         item = sub.add_parser(name)
+        if name == "init":
+            item.add_argument("--schema", choices=("4", "5"))
         root_argument(item)
         item.add_argument("--confirmed", action="store_true")
     root_argument(sub.add_parser("validate"))
@@ -3460,7 +3463,18 @@ def main(argv: Iterable[str] | None = None) -> int:
         emit({"ok": False, "command": command_hint, "error": str(exc)})
         return 2
     try:
-        if args.command == "journal":
+        modern = args.command == "journal"
+        if args.command in {"init", "bind", "resolve-root", "validate", "status", "rebuild-index"}:
+            import layout4
+            raw = args.root if args.root is not None else getattr(args, "target", None)
+            if args.root is not None and getattr(args, "target", None) is not None:
+                raise StoreError("Use only one of --root and --target.")
+            probe = raw if raw is not None else os.environ.get("HELLO_HOME")
+            modern = (args.command in {"init", "bind"} or
+                      (raw is None and layout4.CONFIG.parent.exists()) or
+                      (probe and probe.strip() and any((Path(probe).expanduser() / folder).exists()
+                                                       for folder in ("09-档案管理", "_档案管理"))))
+        if modern:
             # Use the platform's native transaction engine without a shell command string.
             if os.name == "nt":
                 exe = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -3472,17 +3486,6 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.command == "self-test":
             emit(self_test())
             return 0
-        if args.command in {"init", "bind", "resolve-root", "validate", "status", "rebuild-index"}:
-            import layout4
-            raw = args.root if args.root is not None else getattr(args, "target", None)
-            if args.root is not None and getattr(args, "target", None) is not None:
-                raise StoreError("Use only one of --root and --target.")
-            bound = raw is None and layout4.CONFIG.parent.exists()
-            probe = raw if raw is not None else os.environ.get("HELLO_HOME")
-            if (args.command in {"init", "bind"} or bound or
-                    (probe and probe.strip() and (Path(probe).expanduser() / "09-档案管理").exists())):
-                emit(layout4.run(args.command, raw, getattr(args, "confirmed", False)))
-                return 0
         if args.command in MUTATING_COMMANDS and args.command != "rebuild-index" and args.root is None:
             # HELLO_HOME remains a convenient read-only discovery fallback,
             # but a write must name its exact profile root.  This fail-closed

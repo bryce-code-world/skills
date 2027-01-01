@@ -1,6 +1,6 @@
 # 资料包模板
 
-Hello 1.3.0 新建 schema 4 资料包。请用 [init](../../../references/profile-store-contract.md) 在本人确认的空目录建档，不要复制模板目录充当资料包。
+本目录专供 schema 4 兼容使用。Hello 2.0.0 的新包见[第 5 版说明](../../../references/reader.md)。在本人确认的空目录使用 [init --schema 4](../../../references/profile-store-contract.md) 验证旧版，不要复制模板目录充当资料包。
 
 - [目录定义](../../directory-schema.json) 决定四个根文件、九个一级目录和必要管理文件。明细目录按需创建。
 - [主题覆盖矩阵](主题覆盖矩阵.md) 是新包的初始矩阵，17 个主题和 31 个领域均从未探索开始。

@@ -8,6 +8,13 @@ function take(s) {
     json=substr(json,2)
 }
 function string(   s,c) {
+    trim()
+    # Most profile fields need no unescaping. Avoid copying a large index once per byte.
+    if (match(json,/^"[^"\\[:cntrl:]]*"/)) {
+        s=substr(json,2,RLENGTH-2)
+        json=substr(json,RLENGTH+1)
+        return s
+    }
     take("\"")
     while (length(json)) {
         c=substr(json,1,1); json=substr(json,2)
@@ -64,6 +71,7 @@ function load(path,  line) {
 }
 function rule(path) {
     gsub(/\./,"[.]",path)
+    gsub(/<(年|建立年)>/,"([0-9][0-9][0-9][0-9]|年份待核实)",path)
     gsub(/<年份>/,"([0-9][0-9][0-9][0-9]|年份待核实)",path)
     gsub(/<序号>/,"[0-9]+",path)
     gsub(/<会话编号>/,"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][[:alnum:]_.-]*",path)
@@ -73,7 +81,7 @@ function rule(path) {
 }
 function layout(   i,j,p,s,m,count,parts,x,terminal) {
     load(schema)
-    if (data["schema_version"]!=4) error("Invalid directory schema")
+    if (data["schema_version"]!=layoutVersion) error("Invalid directory schema")
     for (i=1;i<=nkeys;i++) {
         if (index(keys[i],"paths" SUBSEP)!=1) continue
         p=substr(keys[i],7)
@@ -83,11 +91,15 @@ function layout(   i,j,p,s,m,count,parts,x,terminal) {
     }
     for (i=1;i<=total;i++) {
         p=paths[i]
-        if (p != data["change_log"] && p !~ /</ && (p ~ /^[^/]+\/$/ || p !~ /\/$/)) {
+        if (layoutVersion==5 && (("required",p) in data)) {
+            required[p]=1
+            if (mode=="templates") print p "\t" data["required",p]
+        }
+        if (layoutVersion==4 && p != data["change_log"] && p !~ /</ && (p ~ /^[^/]+\/$/ || p !~ /\/$/)) {
             required[p]=1
             if (mode=="templates") print p "\t" data["paths",p]
         }
-        if (p ~ /\/$/ && !(p in parent) && p !~ /^09-/) {
+        if (layoutVersion==4 && p ~ /\/$/ && !(p in parent) && p !~ /^09-/) {
             for (s in data) if (index(s,"suffixes" SUBSEP)==1 && index(p,substr(s,10))==1) p=p data[s]
             p=p "<文件>"
         }
@@ -101,6 +113,7 @@ function layout(   i,j,p,s,m,count,parts,x,terminal) {
     if (total<9) error("Incomplete directory schema")
 }
 BEGIN {
+    if (!layoutVersion) layoutVersion=4
     if (mode=="journal") { }
     else if (mode=="templates" || mode=="paths") {
         layout()
@@ -108,8 +121,17 @@ BEGIN {
     } else {
         load(ARGV[1]); ARGV[1]=""
         if (mode=="compare") {
-            if (!numeric["schema_version"] || data["schema_version"]!=4 || !("files" in data)) error("Invalid index: " file)
+            if (!numeric["schema_version"] || data["schema_version"]!=layoutVersion || !("files" in data)) error("Invalid index: " file)
             for (k in data) if (index(k,"files" SUBSEP)==1) hashes[substr(k,7)]=data[k]
+            if (redo!="") {
+                if ((getline owner < redo)<=0) error("Invalid recovery plan")
+                while ((getline planLine < redo)>0) {
+                    if (split(planLine,planParts,"\t")!=3) error("Invalid recovery record")
+                    if (planParts[2]=="-") delete hashes[planParts[3]]
+                    else hashes[planParts[3]]=planParts[2]
+                }
+                close(redo)
+            }
         } else if (mode=="get") {
             m=split(fields,items," ")
             for (i=1;i<=m;i++) {
@@ -122,6 +144,7 @@ BEGIN {
     }
 }
 mode=="paths" {
+    if (layoutVersion==5 && ($0 ~ /(^\/|\/\/|[:\\"<>|?*[:cntrl:]]|(^|\/)\.\.?($|\/)|[. ]($|\/))/ || tolower($0) ~ /(^|\/)(con|prn|aux|nul|com[0-9]|lpt[0-9])([.]|\/|$)/)) error("Unsafe profile path")
     if ($0 in required) delete required[$0]
     if ($0 in allowed) next
     for (r in patterns) if ($0 ~ r) next

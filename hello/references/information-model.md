@@ -1,6 +1,6 @@
 # 个人信息与资料空间
 
-本文记录旧版 schema 2 与 3 的资料边界。当前 schema 4 请读[存储协议](profile-store-contract.md)。需要理解完整分层、模型来源、实体字段和迁移阶段时，先读 [profile-architecture.md](profile-architecture.md)。
+本文记录旧版 schema 2 与 3 的资料边界。当前包请读[第 5 版目录](reader.md)和[存储协议](profile-store-contract.md)。需要理解完整分层、模型来源、实体字段和迁移阶段时，先读 [profile-architecture.md](profile-architecture.md)。
 
 ## 一、资料包边界
 

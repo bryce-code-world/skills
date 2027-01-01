@@ -31,8 +31,9 @@ class Hooks(unittest.TestCase):
         self.run_dir.mkdir(mode=0o700)
         for part in ("assets", "scripts", "references"):
             shutil.copytree(SKILL / part, self.app / part)
+        self.schema = "5" if self._testMethodName.endswith("_reader") else "4"
         status = json.loads(subprocess.check_output(RUN + [self.app / "scripts" / ("profile_store." + EXT),
-                                                          "init", "--root", self.root, "--confirmed"]))
+                                                          "init", "--schema", self.schema, "--root", self.root, "--confirmed"]))
         self.cli = self.run_dir / ("mock." + EXT)
         self.cli.write_text("""
 if ($env:HELLO_INTERNAL -ne '1') {exit 2}
@@ -159,6 +160,10 @@ cat "$d/result"
         self.assertIn("hookSpecificOutput", send("$hello"))
 
     @unittest.skipUnless(WIN, "Windows session staging")
+    def test_codex_session_stage_reader(self):
+        self.test_codex_session_stage()
+
+    @unittest.skipUnless(WIN, "Windows session staging")
     def test_codex_session_stage(self):
         markers = self.run_dir / "markers"
         cmd = RUN + [self.app / "scripts/hook.ps1", "codex", markers]
@@ -166,6 +171,10 @@ cat "$d/result"
         inbox = admin / "待确认信息.md"
         index = admin / "候选处置索引.json"
         overview = self.root / "个人全景档案.md"
+        if self.schema == "5":
+            inbox = self.root / "_档案管理/待确认.md"
+            index = self.root / "_档案管理/系统/资料包/候选处置索引.json"
+            overview = self.root / "随手记.md"
         original = overview.read_bytes()
         grant = self.app / ".hello/codex-session.json"
         permission = dict(mode="auto-stage", sessions=str(markers), **{
@@ -240,6 +249,9 @@ cat "$d/result"
 
     def test_lifecycle_claude(self):
         self.lifecycle("claude")
+
+    def test_runtime_queue_reader(self):
+        self.test_runtime_queue()
 
     def test_runtime_queue(self):
         self.configure(dispatch="manual")

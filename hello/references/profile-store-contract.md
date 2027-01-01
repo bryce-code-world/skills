@@ -4,13 +4,17 @@
 
 三个适配器必须遵守同一行为契约：Windows PowerShell 5.1+ 使用 `scripts/profile_store.ps1`，POSIX 系统使用 `scripts/profile_store.sh`，后备使用 Python 3.8+ 的 `scripts/profile_store.py`。PowerShell 和 Shell 不得调用 Python 或 Node.js。
 
-### 0.7.0 新建与绑定（schema 4）
+### 2.0.0 新建与绑定（schema 5）
+
+新安装默认按[本人可读的资料包](reader.md)建档。已绑定的第 4 版仍可读写，不会自动升级。两版共用以下绑定和身份约束。第 5 版的 `rebuild-index` 拒绝摘要差异。改动先走手工核对或正式更正，索引丢失时从可验证副本恢复。
+
+### 兼容旧版新建与绑定（schema 4）
 
 安装目录的 `.hello/config.json` 记录 `config_version=1`、绝对路径 `profile_root`、`package_id` 和 `subject_id`。首次使用先展示路径、范围并取得本人确认。命令中的 `--confirmed` 不能代替授权。所有写操作必须显式提供非空 `--root`。仅绑定的读取可省略路径。权限不足或锁冲突时停止，不自动换目录。
 
 | 操作 | 行为 |
 | --- | --- |
-| `init --root <path> --confirmed` | 未绑定时仅在空目录或新目录创建资料包。重复调用核对原包，不覆盖。已有未绑定包用 bind |
+| `init --schema 4 --root <path> --confirmed` | 未绑定时仅在空目录或新目录创建资料包。重复调用核对原包，不覆盖。已有未绑定包用 bind |
 | `bind --root <path> --confirmed` | 新设备先经本人确认资料包。已有绑定只允许同一资料包、同一主体换路径。完整校验成功后原子替换配置 |
 | `status`、`resolve-root` | 只读本机配置、清单和状态，核对编号和版本。不代表完整性检查通过 |
 | `validate` | 核对目录、必需文件、文本编码、管理数据和文件摘要。错误包含对应路径 |

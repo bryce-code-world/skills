@@ -17,7 +17,7 @@ SKILL = journal.SKILL
 WIN = os.name == "nt"
 NATIVE = "ps1" if WIN else "sh"
 WSL = os.environ.get("HELLO_TEST_WSL") if WIN else None
-VERSION = "1.3.0"
+VERSION = "2.0.0"
 
 
 def install(dest):
@@ -37,6 +37,36 @@ def install(dest):
 
 
 class Release(unittest.TestCase):
+    def test_reader_model_and_legacy_routing(self):
+        def read(path):
+            return (SKILL / "assets" / path).read_text("utf8")
+
+        spec = json.loads(read("profile-layout.json"))
+        v4 = json.loads(read("directory-schema.json"))["paths"]
+        leaves = {p[:-1] for p in v4 if p.startswith(("01-", "02-", "03-"))
+                  and p.endswith("/") and p.count("/") == 3}
+        self.assertEqual(len(leaves), 130)
+        self.assertEqual(set(spec["legacy"]), leaves)
+        self.assertLessEqual(set(spec["legacy_claims"]), leaves)
+        for old, targets in spec["legacy"].items():
+            key = spec["legacy_claims"].get(old, targets.split("+")[0])
+            self.assertIn(key, spec["topics"])
+            self.assertNotIn(key, ("event", "promise", "daily"))
+        for target in spec["topics"].values():
+            self.assertIn(target, spec["paths"])
+        matrix = read("reader/_档案管理/信息版图.md")
+        obs = [line.split(" | ") for line in matrix.splitlines() if line.startswith("| O-")]
+        self.assertEqual([r[0] for r in obs], [f"| O-{n:03}" for n in range(1, 185)])
+        self.assertEqual(len({r[2] for r in obs}), 58)
+        self.assertEqual(matrix.count("\n## 观察 · "), 13)
+        for row in obs:
+            self.assertEqual(row[3], "not_started")
+        old = read("profile-templates/target-package/主题覆盖矩阵.md")
+        keys = r"(?m)^\| ([a-z][a-z.-]*|[0-9]{2}\.[0-9]{2}) \| "
+        new_keys = re.findall(keys, matrix[matrix.index("## 访谈主题"):])
+        self.assertEqual(len(new_keys), 48)
+        self.assertEqual(new_keys, re.findall(keys, old))
+
     def test_release_manifest(self):
         spec = json.loads((SKILL / "references/release.json").read_bytes())
         self.assertEqual((spec["version"], spec["skill"], spec["path"]), (VERSION, "hello", "hello"))
@@ -103,7 +133,7 @@ class Handoff(unittest.TestCase):
         if WSL:
             self.linux = subprocess.check_output(["wsl.exe", "-d", WSL, "--", "wslpath", "-a",
                                                   self.base.as_posix()], encoding="utf8").strip()
-        self.initial = self.cli("init", "--confirmed")
+        self.initial = self.cli("init", "--schema", "4", "--confirmed")
 
     def cli(self, op, *args, ok=True):
         script = self.app / "scripts" / ("profile_store." + self.adapter)

@@ -42,6 +42,8 @@ class LayoutTests(unittest.TestCase):
                   "ps1": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"],
                   "sh": [shutil.which("sh")]}[adapter]
         args = prefix + [str(script), op]
+        if op == "init":
+            args += ["--schema", "4"]
         if root is not None:
             args += ["--root", str(root)]
         if confirmed and op in ("init", "bind", "rebuild-index"):
